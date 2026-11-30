@@ -30,7 +30,7 @@
       <form method="post" action="{{ url_for('sync_mode', year=y.year) }}" class="sync-switch-form" data-sync-switch data-submit-once>
         {{ ui.csrf() }}
         <input type="hidden" name="mode" value="{{ 'manual' if sync.auto else 'auto' }}">
-        {% set switch_tip = ('Switch ' ~ y.year ~ ' to MANUAL') if sync.auto else ('Switch ' ~ y.year ~ ' to AUTO: review the changes first') if sync.can else 'Allow Nomad Life to see your events in Settings to turn on AUTO' if sync.needs_events else 'Connect Google Calendar in Settings to turn on AUTO' %}
+        {% set switch_tip = ('Switch ' ~ y.year ~ ' to MANUAL') if sync.auto else ('Switch ' ~ y.year ~ ' to AUTO: review the changes first') if sync.can else 'The Google calendar is no longer available: choose another one in Settings to turn on AUTO' if sync.gone else 'Allow Nomad Life to see your events in Settings to turn on AUTO' if sync.needs_events else 'Connect Google Calendar in Settings to turn on AUTO' %}
         <button type="submit" class="switch switch-tip sync-switch" role="switch" aria-checked="{{ 'true' if sync.auto else 'false' }}"
                 aria-label="Add movements automatically from Google Calendar" aria-describedby="sync-switch-tip"
                 data-tip="{{ switch_tip }}"{% if not sync.can and not sync.auto %} aria-disabled="true"{% endif %}><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></button>

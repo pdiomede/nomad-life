@@ -70,6 +70,8 @@ class InviteTests(DelegateCase):
         self.assertIn("a@example.com", mail["subject"])
         self.assertNotIn("evil", mail["text"] + mail["html"])
         self.assertIn("/shared", mail["text"])
+        for body in (mail["text"], mail["html"]):  # what they will see, all of it
+            self.assertIn("and their National Country if they set one.", body)
 
     def test_address_is_lowercased_and_checked(self):
         self.invite("D@Example.COM ")

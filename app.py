@@ -3334,8 +3334,9 @@ def google_calendar_web_url(link, year):
 
 def calendar_ready(link):
     """The Google connection is usable: the server has the Google client, and the account's
-    connection works and has a calendar chosen."""
-    return bool(google_calendar_on() and link and not link["broken"] and link["calendar_id"])
+    connection works and has a calendar chosen that is still there."""
+    return bool(google_calendar_on() and link and not link["broken"] and link["calendar_id"]
+                and not link["gone"])
 
 
 def _event_day(value, end=False):
@@ -3510,6 +3511,8 @@ def google_year_events(user_id, year, fresh=False, backoff=None):
         return {"state": "broken", "link": link}
     if not link["calendar_id"]:
         return {"state": "unchosen", "link": link}
+    if link["gone"]:
+        return {"state": "gone", "link": link}
     if not calendar_events_ok(link):
         return {"state": "scope", "link": link}
     key, events = cached_events(link, year,
@@ -3577,6 +3580,8 @@ def lose_calendar(link, state):
                 conn.execute("UPDATE calendar_links SET scopes = ? WHERE user_id = ?", (kept, uid))
             elif now["calendar_id"] != link["calendar_id"]:
                 return
+            else:  # Settings says so and offers another calendar, or to check again
+                conn.execute("UPDATE calendar_links SET gone = 1 WHERE user_id = ?", (uid,))
             g.manual_years = end_auto_years(conn, uid)  # said by auto_sync()
     except sqlite3.OperationalError as exc:
         if "locked" not in str(exc) and "busy" not in str(exc):
@@ -4054,6 +4059,9 @@ def year_auto(year_row, link):
 
 def auto_needs(link):
     """What is missing to turn AUTO on (calendar_ready() and calendar_events_ok())."""
+    if link and link["calendar_id"] and link["gone"] and not link["broken"]:
+        return (f"The Google calendar \u201c{link['calendar_name']}\u201d is no longer available. "
+                "Choose another one in Settings to turn on AUTO.")
     if calendar_ready(link):
         return "Allow Nomad Life to see your Google Calendar events in Settings to turn on AUTO."
     return "Connect Google Calendar and choose a calendar in Settings to turn on AUTO."
@@ -4075,7 +4083,7 @@ def sync_status(year_row, link, read=None):
         n = g.sync_left_out
         problem = (f"{plural(n, 'event')} of your Google calendar {'is' if n == 1 else 'are'} "
                    f"left out: a year holds at most {MOVEMENTS_MAX:,} movements.")
-    return {"auto": auto, "can": can, "problem": problem, "down": down, "needs_events": ready and not can,
+    return {"auto": auto, "can": can, "problem": problem, "down": down, "needs_events": ready and not can, "gone": bool(link and link["gone"] and not link["broken"]),
             "name": (link or {}).get("calendar_name") or "", "synced_at": year_row["synced_at"]}
 
 
@@ -4111,6 +4119,8 @@ def link_state(link):
         return "broken"
     if not link["calendar_id"]:
         return "unchosen"
+    if link["gone"]:
+        return "gone"
     if not calendar_events_ok(link):
         return "scope"
     return "ok"
@@ -4341,7 +4351,7 @@ def calendar_action(action, row):
                                "user_id = ?", (row["id"],)).fetchone()
             manual = []
             if now and now["calendar_id"]:
-                conn.execute("UPDATE calendar_links SET calendar_id = NULL, calendar_name = '', "
+                conn.execute("UPDATE calendar_links SET calendar_id = NULL, calendar_name = '', gone = 0, "
                              "updated_at = CURRENT_TIMESTAMP WHERE user_id = ?", (row["id"],))
                 audit("calendar_unchosen", row["id"], row["email"], now["calendar_name"],
                       conn=conn)
@@ -4367,7 +4377,7 @@ def calendar_action(action, row):
             changed = bool(now and match and not now["broken"] and chosen != now["calendar_id"])
             manual = []
             if changed:
-                conn.execute("UPDATE calendar_links SET calendar_id = ?, calendar_name = ?, "
+                conn.execute("UPDATE calendar_links SET calendar_id = ?, calendar_name = ?, gone = 0, "
                              "updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
                              (chosen, match["name"], row["id"]))
                 audit("calendar_chosen", row["id"], row["email"], match["name"], conn=conn)
@@ -4416,7 +4426,8 @@ def calendar_action(action, row):
         if now:
             conn.execute(
                 "UPDATE calendar_links SET calendars = ?, account = ?, calendar_id = ?, "
-                "calendar_name = ?, broken = 0, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+                "calendar_name = ?, broken = 0, gone = 0, updated_at = CURRENT_TIMESTAMP "
+                "WHERE user_id = ?",
                 (json.dumps(calendars), google_account(calendars) or now["account"],
                  keep["id"] if keep else None, keep["name"] if keep else "", row["id"]))
     flash_manual_years(manual)
@@ -6487,7 +6498,7 @@ def register_routes(app):
         if share:
             # The mode as stored: what the owner chose, whatever their connection does now.
             sync = {"auto": year_row["sync_mode"] == "auto", "can": False, "problem": "",
-                    "down": False, "needs_events": False, "name": "", "synced_at": year_row["synced_at"]}
+                    "down": False, "needs_events": False, "gone": False, "name": "", "synced_at": year_row["synced_at"]}
         else:
             sync = sync_status(year_row, link, read)
         return render_template("dashboard.html", y=year_row, movements=movements, pager=pager,
@@ -6832,6 +6843,18 @@ def register_routes(app):
         with db.transaction() as conn:  # the cap is checked with the write
             rows = conn.execute("SELECT country FROM country_colors WHERE user_id = ?",
                                 (current_user.id,)).fetchall()
+            if color != "auto" and len(rows) >= COLORS_MAX:
+                # Choices no legend shows any more (an event's title, before 2.1.8; a place
+                # typed as free text whose stays are gone) make room first.
+                used = {fold(normalize_country(r[0])) for r in conn.execute(
+                    "SELECT DISTINCT m.country FROM movements m JOIN years y ON y.id = m.year_id "
+                    "WHERE y.user_id = ? UNION SELECT base_country FROM years WHERE user_id = ?",
+                    (current_user.id, current_user.id))}
+                old = [r["country"] for r in rows if r["country"] not in COUNTRY_SET
+                       and fold(r["country"]) not in used]
+                conn.executemany("DELETE FROM country_colors WHERE user_id = ? AND country = ?",
+                                 [(current_user.id, c) for c in old])
+                rows = [r for r in rows if r["country"] not in old]
             same = [r["country"] for r in rows if fold(r["country"]) == key]
             full = color != "auto" and len(rows) - len(same) >= COLORS_MAX  # a new country
             if not full:
@@ -7850,7 +7873,7 @@ def register_routes(app):
                     "ON CONFLICT(user_id) DO UPDATE SET account = excluded.account, "
                     "refresh_token = excluded.refresh_token, calendars = excluded.calendars, "
                     "calendar_id = excluded.calendar_id, calendar_name = excluded.calendar_name, "
-                    "scopes = excluded.scopes, broken = 0, connected_at = CURRENT_TIMESTAMP, "
+                    "scopes = excluded.scopes, broken = 0, gone = 0, connected_at = CURRENT_TIMESTAMP, "
                     "updated_at = CURRENT_TIMESTAMP",
                     (current_user.id, account, refresh, json.dumps(calendars),
                      keep["id"] if keep else None, keep["name"] if keep else "",

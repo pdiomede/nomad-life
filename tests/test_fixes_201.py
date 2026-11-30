@@ -168,6 +168,9 @@ class FallBackTests(SwitchCase):
             html = self.dashboard()
             self.assertIn("2026 is back to MANUAL: the Google calendar “Work” is no longer available", html)
             appmod._events_failures.clear()
+            # Found out by the review itself, then known (2.1.8): the next one says what to do.
+            with self.db() as conn:
+                conn.execute("UPDATE calendar_links SET gone = 0")
             resp = self.client.get("/year/2026/sync", follow_redirects=True)
         self.assertIn("AUTO was not turned on: the Google calendar “Work” is no longer available",
                       resp.get_data(as_text=True))

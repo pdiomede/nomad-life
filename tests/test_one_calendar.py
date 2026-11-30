@@ -379,6 +379,56 @@ class LostAccessTests(AutoCase):
         with self.db() as conn:
             self.assertEqual(conn.execute("SELECT broken FROM calendar_links").fetchone()[0], 0)
 
+    def settings(self):
+        html = self.client.get("/settings").get_data(as_text=True)
+        return html[html.index('id="calendar-title"'):html.index('id="public-calendar"')]
+
+    def test_a_deleted_calendar_says_so_and_stops_auto(self):
+        with self.answer(404):
+            self.dashboard()
+        page = self.settings()
+        self.assertEqual(page.count('<span class="pill pill-warn">Not available</span>'), 2)
+        self.assertNotIn(">Connected</span>", page)
+        self.assertIn(">Check again</button>", page)
+        html = self.dashboard()
+        self.assertIn("The Google calendar is no longer available: choose another one in Settings", html)
+        self.assertIn('aria-disabled="true"', html[html.index("data-sync-switch"):][:900])
+        for resp in (self.client.post("/year/2026/sync-mode", data={"mode": "auto"}, follow_redirects=True),
+                     self.client.get("/year/2026/sync", follow_redirects=True)):
+            self.assertIn("is no longer available. Choose another one in Settings to turn on AUTO.",
+                          resp.get_data(as_text=True))
+
+    def test_every_way_out_of_a_deleted_calendar(self):
+        def refresh():
+            self.client.post("/settings", data={"action": "calendar_refresh"})
+
+        def another():
+            self.client.post("/settings", data={"action": "calendar_unchoose"})
+            self.choose()
+
+        for way_out in (refresh, another, self.connect):
+            self.sql("UPDATE calendar_links SET gone = 1")
+            self.assertIn("Not available", self.settings())
+            way_out()
+            self.assertNotIn("Not available", self.settings())
+            self.assertIn(">Connected</span>", self.settings())
+
+    def test_check_again_when_it_really_is_gone(self):
+        self.sql("UPDATE calendar_links SET gone = 1")
+        self.google.items = [c for c in self.google.items if not c["id"].startswith("work@")]
+        html = self.client.post("/settings", data={"action": "calendar_refresh"},
+                                follow_redirects=True).get_data(as_text=True)
+        self.assertIn("is no longer one you can edit in this Google account. Choose another one.", html)
+        self.assertIn('<span class="pill pill-warn">Choose a calendar</span>', html)
+
+    def test_another_calendar_chosen_meanwhile_is_not_marked(self):
+        def choose():
+            self.sql("UPDATE calendar_links SET calendar_id = 'trips@group.calendar.google.com'")
+        with self.answer(404, meanwhile=choose):
+            self.dashboard()
+        with self.db() as conn:
+            self.assertEqual(conn.execute("SELECT gone FROM calendar_links").fetchone()[0], 0)
+
     def test_the_other_auto_years_are_named(self):
         self.new_year(2027)
         with self.db() as conn:

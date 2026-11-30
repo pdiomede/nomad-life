@@ -3,6 +3,7 @@ legend for every year."""
 import json
 import os
 import re
+from unittest import mock
 
 import app as appmod
 from tests.helpers import AppTestCase
@@ -118,9 +119,26 @@ class ColorPickerTests(AppTestCase):
         with self.db() as conn:
             uid = conn.execute("SELECT id FROM users").fetchone()[0]
             conn.executemany("INSERT INTO country_colors (user_id, country, color) VALUES (?, ?, 'cal-1')",
-                             [(uid, f"Place {i}") for i in range(appmod.COLORS_MAX)])
-        self.assertEqual(self.pick("Thailand", "cal-9").status_code, 409)
-        self.assertEqual(self.pick("Place 1", "cal-9").status_code, 200)  # changing one is fine
+                             [(uid, name) for name in ("France", "Spain", "Japan")])
+        with mock.patch.object(appmod, "COLORS_MAX", 3):
+            self.assertEqual(self.pick("Thailand", "cal-9").status_code, 409)
+            self.assertEqual(self.pick("Spain", "cal-9").status_code, 200)  # changing one is fine
+            self.assertEqual(self.pick("Thailand", "auto").status_code, 200)
+
+    def test_choices_no_legend_shows_make_room(self):
+        # An event's title (Dentist) could have a color until 2.1.8; with nowhere left to
+        # remove it, it counted toward the limit for good.
+        self.add_movement(2027, "", "Atlantis", "2027-05-01", "2027-05-02")
+        with self.db() as conn:
+            uid = conn.execute("SELECT id FROM users").fetchone()[0]
+            conn.executemany("INSERT INTO country_colors (user_id, country, color) VALUES (?, ?, 'cal-1')",
+                             [(uid, name) for name in ("Dentist", "atlantis", "Japan")])
+        with mock.patch.object(appmod, "COLORS_MAX", 3):
+            self.assertEqual(self.pick("Thailand", "cal-9").status_code, 200)
+            with self.db() as conn:  # a country, or a place of a stay, stays
+                self.assertEqual(sorted(r[0] for r in conn.execute("SELECT country FROM country_colors")),
+                                 ["Japan", "Thailand", "atlantis"])
+            self.assertEqual(self.pick("Italy", "cal-9").status_code, 409)
 
     def test_without_javascript_back_on_an_open_calendar(self):
         resp = self.pick("Thailand", "cal-9", accept_json=False)

@@ -540,7 +540,7 @@ Upgrade step by step, as `paolo`:
 
    ```bash
    sleep 5; systemctl status nomad-life --no-pager | head -5
-   curl -s http://127.0.0.1:5050/ | grep -o 'v1\.[0-9]*\.[0-9]*' | head -1
+   curl -s http://127.0.0.1:5050/ | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1
    sudo journalctl -u nomad-life -n 30 --no-pager -q | grep -iE 'error|traceback' || echo "no errors"
    ```
 
@@ -562,7 +562,7 @@ The database is upgraded by the app on start (new columns are added automaticall
 - **2.0.1**: nothing to install.
 - **2.1.0** adds the `delegates` table on start; nothing to install.
 - **2.1.1** adds the `movements.city_from_event` column on start; nothing to install. Deleting a movement's event asks Google for `calendar.events`: add that scope to the OAuth consent screen (google_calendar.md).
-- **2.1.8** adds the `users.national_country` and `years.national_goal` columns on start; nothing to install. `country-totals.csv` of the accountant package has a new last column, `is_national`.
+- **2.1.8** adds the `users.national_country`, `years.national_goal` and `calendar_links.gone` columns on start; nothing to install. `country-totals.csv` of the accountant package has a new last column, `is_national`.
 - **2.1.6**: nothing to install.
 - **2.1.5** creates the `public_calendars` table on start; nothing to install.
 - **2.1.4**: nothing to install.

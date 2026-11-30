@@ -250,6 +250,8 @@ CREATE TABLE IF NOT EXISTS calendar_links (
     calendar_id TEXT,
     calendar_name TEXT NOT NULL DEFAULT '',
     broken INTEGER NOT NULL DEFAULT 0,
+    -- The chosen calendar was deleted or is no longer shared (Google's answer, 2.1.8).
+    gone INTEGER NOT NULL DEFAULT 0,
     scopes TEXT NOT NULL DEFAULT '',
     connected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -517,6 +519,8 @@ MIGRATIONS = [
     # The National Country of an account and its Days Goal, one per year (2.2.0).
     ("users", "national_country", ["ALTER TABLE users ADD COLUMN national_country TEXT NOT NULL "
                                    "DEFAULT ''"]),
+    ("calendar_links", "gone", ["ALTER TABLE calendar_links ADD COLUMN gone INTEGER NOT NULL "
+                                "DEFAULT 0"]),
     ("years", "national_goal", ["ALTER TABLE years ADD COLUMN national_goal INTEGER"]),
 ]
 
