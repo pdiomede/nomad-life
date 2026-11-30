@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.1.9] - 2026-11-30
+
+### Changed
+
+- **Larger fonts on the National Country and Base pages:** the Location card's labels and explanation are 16 px (they were 13), its fields 18, its button 16, the card titles 20 and the small heading above the country 14. Tests: `tests/test_fixes_219.py`.
+
 ## [2.1.8] - 2026-11-30
 
 ### Added

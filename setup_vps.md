@@ -562,6 +562,7 @@ The database is upgraded by the app on start (new columns are added automaticall
 - **2.0.1**: nothing to install.
 - **2.1.0** adds the `delegates` table on start; nothing to install.
 - **2.1.1** adds the `movements.city_from_event` column on start; nothing to install. Deleting a movement's event asks Google for `calendar.events`: add that scope to the OAuth consent screen (google_calendar.md).
+- **2.1.9**: nothing to install.
 - **2.1.8** adds the `users.national_country` and `years.national_goal` columns on start; nothing to install. `country-totals.csv` of the accountant package has a new last column, `is_national`.
 - **2.1.6**: nothing to install.
 - **2.1.5** creates the `public_calendars` table on start; nothing to install.

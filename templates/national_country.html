@@ -2,16 +2,16 @@
 {% import "_macros.html" as ui with context %}
 {% block title %}National Country {{ y.year }} | Nomad Life{% endblock %}
 {% block content %}
-<div class="narrow">
+<div class="narrow place-page">
   <a class="back" href="{{ url_for('dashboard', year=y.year) }}">&larr; Back to {{ y.year }}</a>
   <div class="page-head">
     <div>
-      <p class="eyebrow">National Country</p>
+      <p class="eyebrow place-eyebrow">National Country</p>
       <h1>{% if country %}{{ ui.flag(country) }}{{ country }}{% else %}Choose your National Country{% endif %}</h1>
     </div>
   </div>
 
-  <section class="card">
+  <section class="card place-card">
     <div class="card-head"><h2>Location</h2></div>
     <form method="post" class="stack" data-submit-once>
       {{ ui.csrf() }}

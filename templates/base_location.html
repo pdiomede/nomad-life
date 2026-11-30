@@ -2,16 +2,16 @@
 {% import "_macros.html" as ui with context %}
 {% block title %}Base {{ y.year }} | Nomad Life{% endblock %}
 {% block content %}
-<div class="narrow">
+<div class="narrow place-page">
   <a class="back" href="{{ url_for('dashboard', year=y.year) }}">&larr; Back to {{ y.year }}</a>
   <div class="page-head">
     <div>
-      <p class="eyebrow">Base location {{ y.year }}</p>
+      <p class="eyebrow place-eyebrow">Base location {{ y.year }}</p>
       <h1>{{ ui.flag(y.base_country) }}{{ y.base_city }}, {{ y.base_country }}</h1>
     </div>
   </div>
 
-  <section class="card">
+  <section class="card place-card">
     <div class="card-head"><h2>Location</h2></div>
     <form method="post" class="stack">
       {{ ui.csrf() }}

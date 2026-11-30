@@ -72,7 +72,7 @@ class SetupTests(NationalCase):
 
     def test_the_page_looks_like_the_base_page(self):
         html = self.client.get("/year/2027/national").get_data(as_text=True)
-        for text in ('<p class="eyebrow">National Country</p>', '<div class="card-head"><h2>Location</h2></div>',
+        for text in ('<p class="eyebrow place-eyebrow">National Country</p>', '<div class="card-head"><h2>Location</h2></div>',
                      'data-country-combo data-base-country="Bulgaria"', "Days Goal in 2027", 'max="365"',
                      "&larr; Back to 2027", '<button class="btn btn-primary" type="submit">Save</button>'):
             self.assertIn(text, html)
