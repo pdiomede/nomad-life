@@ -55,7 +55,7 @@ from countries_geo import COUNTRY_POINTS
 import mailer
 from mailer import LOGO_CID, send_email
 
-APP_VERSION = "2.1.7"
+APP_VERSION = "2.1.8"
 # "Contact Us" in the footer of every page, the landing page included (static/404.html, a
 # standalone file, repeats the address).
 CONTACT_EMAIL = "info@nomadlife.pro"
@@ -176,7 +176,7 @@ GUIDES_BY_SLUG = {g["slug"]: g for g in GUIDES}
 LEGAL_PAGES = {
     "terms": {"title": "Terms of Service", "updated": "2026-10-02",
               "description": "The terms for using Nomad Life and its paid plans."},
-    "privacy": {"title": "Privacy Policy", "updated": "2026-11-07",
+    "privacy": {"title": "Privacy Policy", "updated": "2026-11-30",
                 "description": "What Nomad Life stores about you, why, for how long, and your "
                                "rights."},
     "refunds": {"title": "Refund Policy", "updated": "2026-10-02",
@@ -205,7 +205,8 @@ DOCS_TOC = [
     ("getting-started", "Getting started", [("sign-up", "Create your account"),
                                             ("sign-in", "Sign in and passwords")]),
     ("years", "Years and your base", [("create-year", "Create a year"),
-                                      ("base", "Change your base or delete a year")]),
+                                      ("base", "Change your base or delete a year"),
+                                      ("national-country", "Your National Country")]),
     ("movements", "Movements", [("add-movement", "Add a movement"),
                                 ("country-picker", "The country picker"),
                                 ("edit-movement", "Edit or delete a movement"),
@@ -5345,7 +5346,8 @@ def build_package_data(year_row, include_notes):
     period = package.Period(date(y, 1, 1), date(y, 12, 31), str(y))
     movements = db.query("SELECT * FROM movements WHERE year_id = ? "
                          "ORDER BY start_date, end_date DESC, id", (year_row["id"],))
-    stats = compute_stats(year_row, movements)
+    stats = compute_stats(year_row, movements, national_country(year_row["user_id"]))
+    home = stats["national"]
     today = user_today()
     status = "past" if today > period.end else "future" if today < period.start else "current"
     iso = lambda name: COUNTRY_CODES.get(normalize_country(name), "")
@@ -5380,8 +5382,9 @@ def build_package_data(year_row, include_notes):
             size=d["file_size"] or d["size"], exists=exists))
 
     countries = [package.CountryTotal(country=r["country"], iso=iso(r["country"]), days=r["days"],
-                                      share=r["pct"], so_far=r["so_far"], is_base=r["is_base"])
-                 for r in stats["rows"]]
+                                      share=r["pct"], so_far=r["so_far"], is_base=r["is_base"],
+                                      is_national=r["is_national"])
+                 for r in stats["country_rows"]]
     return package.PackageData(
         period=period, base_city=year_row["base_city"], base_country=base_name,
         base_iso=iso(base_name), generated_at=datetime.now(timezone.utc).replace(tzinfo=None),  # UTC
@@ -5392,7 +5395,10 @@ def build_package_data(year_row, include_notes):
         threshold=stats["threshold"],
         base_ok=stats["base_ok"], countries=countries, stays=stays, receipts=receipts,
         include_notes=include_notes, not_logged_days=stats["not_logged"],
-        holder=package_holder(year_row["user_id"]))
+        holder=package_holder(year_row["user_id"]),
+        **({"national_country": home["country"], "national_iso": iso(home["country"]),
+            "national_days": home["days"], "national_so_far": home["so_far"],
+            "national_goal": home["goal"]} if home else {}))
 
 
 def package_holder(user_id):
@@ -5422,7 +5428,7 @@ def zone_named(name):
 
 def user_today():
     """Today where the person is: the browser's time zone (theme-init.js keeps it in the nl_tz
-    cookie), else the server's date. Year elapsed, the "so far" days, today's stay and the
+    cookie), else the server's date. The "so far" days, today's stay and the
     calendar's today follow it, so a user east or west of the server is not a day off."""
     if has_request_context():
         zone = zone_named(request.cookies.get(TZ_COOKIE, ""))
@@ -5431,14 +5437,55 @@ def user_today():
     return date.today()
 
 
-def compute_stats(year_row, movements):
+def days_in_year(year):
+    return (date(year, 12, 31) - date(year, 1, 1)).days + 1
+
+
+def national_country(user_id):
+    """The account's National Country (where the person was born), "" when not set."""
+    row = db.query("SELECT national_country FROM users WHERE id = ?", (user_id,), one=True)
+    return normalize_country(row["national_country"]) if row else ""
+
+
+def parse_goal(text, year):
+    """(goal, problem) of the Days Goal typed for a year: None for an empty field."""
+    text = text.strip()
+    if not text:
+        return None, None
+    top = days_in_year(year)
+    # isdecimal: full width digits too, but not a superscript; a long one never reaches int().
+    goal = int(text) if text.isdecimal() and len(text) <= 9 else -1
+    if not 0 <= goal <= top:
+        return None, f"The Days Goal must be a whole number of days, from 0 to {top}."
+    return goal, None
+
+
+def national_stats(year_row, name, rows, total):
+    """The National Country card's numbers: its days (0 without a stay there) against the
+    year's Days Goal, a maximum, and the line of RESIDENCE_THRESHOLD, which is one to stay
+    under, unless the country is the base too (there it is the aim, as on the Base's card)."""
+    row = next(r for r in rows if r["is_national"])
+    days, goal, same = row["days"], year_row["national_goal"], row["is_base"]
+    over = goal is not None and days > goal
+    reached = days >= RESIDENCE_THRESHOLD
+    # The name as the account gives it: a row takes the spelling of the stays.
+    return {"country": name, "days": days, "so_far": row["so_far"], "goal": goal,
+            "left": None if goal is None else goal - days, "over": over, "reached": reached,
+            "same_as_base": same, "hot": over or (reached and not same),
+            # The goal mark's place on the bar of the whole year.
+            "goal_pct": None if goal is None else round(min(goal, total) * 100 / total, 1)}
+
+
+def compute_stats(year_row, movements, national=""):
     """Count days per country. Only logged days count: a day without a movement counts for no
-    country, past or future (days at the base count through a movement there)."""
+    country, past or future (days at the base count through a movement there). national: the
+    account's National Country (national_country()), for the dashboard and the package."""
     y = year_row["year"]
     first, last = date(y, 1, 1), date(y, 12, 31)
     total = (last - first).days + 1
     base_name = normalize_country(year_row["base_country"])
     base = fold(base_name)
+    home = fold(normalize_country(national)) if national else ""
     # Countries are compared like the country search: case, accents, apostrophes and Unicode
     # forms are ignored, so "portugal", "Transnístria" and "Hawai’i" match their plain spelling.
     names = {base: base_name}
@@ -5472,9 +5519,17 @@ def compute_stats(year_row, movements):
 
     rows = [{"country": names[c], "days": n, "so_far": per_country_so_far.get(c, 0),
              "pct": round(n * 100 / total, 1), "is_base": c == base,
-             "over_threshold": n >= RESIDENCE_THRESHOLD}
+             "is_national": bool(home) and c == home, "over_threshold": n >= RESIDENCE_THRESHOLD}
             for c, n in per_country.items()]
     rows.sort(key=lambda r: (-r["days"], db.sort_fold(r["country"])))  # ties A to Z
+    # The National Country is listed (country_rows) even without a day there, but never in
+    # rows: the calendar colors and the map come from them, also where it is not read.
+    home_row = next((r for r in rows if r["is_national"]), None)
+    country_rows = list(rows)
+    if home and home_row is None:
+        country_rows.append({"country": normalize_country(national), "days": 0, "so_far": 0,
+                             "pct": 0.0, "is_base": False, "is_national": True,
+                             "over_threshold": False})
     base_days = per_country[base]
     counted_days = sum(per_country.values())
     return {"total": total, "rows": rows, "base_days": base_days, "counted": counted,
@@ -5483,7 +5538,9 @@ def compute_stats(year_row, movements):
             # Days no movement covers, past or future: counted for no country.
             "abroad_days": counted_days - base_days, "not_logged": total - counted_days,
             "threshold": RESIDENCE_THRESHOLD,
-            "base_ok": base_days >= RESIDENCE_THRESHOLD,
+            "base_ok": base_days >= RESIDENCE_THRESHOLD, "country_rows": country_rows,
+            "national": (national_stats(year_row, normalize_country(national), country_rows, total)
+                         if home else None),
             "elapsed": max((elapsed_end - first).days + 1, 0)}
 
 
@@ -6490,7 +6547,7 @@ def register_routes(app):
         order = movement_sort()
         pager = paginate(sort_movements(movements, order), request.args.get("page"),
                          page_size(), lambda n, size: dashboard_url(year, n, size))
-        stats = compute_stats(year_row, movements)
+        stats = compute_stats(year_row, movements, national_country(owner_id))
         # Every movement of the year, not only this page of the table.
         overlaps, overlap_total = movement_overlaps(movements, stats["day_owner"])
         overlap_text = (overlap_report(year, overlaps, movements, stats["counted"], overlap_total,
@@ -6732,6 +6789,64 @@ def register_routes(app):
                     return redirect(url_for("index"))
             return redirect(url_for("base", year=year))
         return render_template("base_location.html", y=year_row, docs=documents_for(year_row["id"]))
+
+    @app.route("/year/<int:year>/national", methods=["GET", "POST"])
+    @login_required
+    def national(year):
+        """The National Country, one for the account, and its Days Goal in this year."""
+        if request.method == "POST" and not db.query(
+                "SELECT 1 FROM years WHERE user_id = ? AND year = ?", (current_user.id, year),
+                one=True):
+            flash(f"The year {year} no longer exists, so the changes were not saved.", "error")
+            return redirect(url_for("index"))  # deleted in another tab (see base)
+        year_row = get_year_or_404(year)
+        saved = national_country(current_user.id)
+        if request.method == "POST":
+            country = normalize_country(clean_place(request.form.get("national_country", "")))
+            goal, err = parse_goal(request.form.get("national_goal", ""), year)
+            if len(country) > PLACE_MAX:
+                err = f"The National Country can be at most {PLACE_MAX} characters."
+            elif country and not fold(country):  # "-" or ".": equal to no place, not even itself
+                err = "Type the name of your National Country."
+            # Emptying the country removes it; the goal of the page goes with it, as saved.
+            elif not err and not country and goal is not None and not saved:
+                err = "Choose your National Country to set a Days Goal."
+            if err:
+                flash(err, "error")
+                return render_template("national_country.html", y=year_row, form=request.form,
+                                       country=saved, year_days=days_in_year(year))
+            with db.transaction() as conn:  # the year first: without it nothing is saved
+                # The country is the account's, the page a year's: one left open since before
+                # the country was set or changed on another year's page must not undo that (an
+                # empty one would also remove every year's goal).
+                now = conn.execute("SELECT national_country FROM users WHERE id = ?",
+                                   (current_user.id,)).fetchone()
+                # The one posted is fine too: the form sent twice (a double click).
+                changed = now is not None and normalize_country(
+                    now["national_country"]) not in (request.form.get("was", saved), country)
+                kept = changed or conn.execute("UPDATE years SET national_goal = ? WHERE id = ?",
+                                    (goal if country else None, year_row["id"])).rowcount
+                if kept and not changed:
+                    kept = conn.execute("UPDATE users SET national_country = ? WHERE id = ?",
+                                        (country, current_user.id)).rowcount
+                if kept and not changed and not country:
+                    conn.execute("UPDATE years SET national_goal = NULL WHERE user_id = ?",
+                                 (current_user.id,))
+            if not kept:
+                if not db.query("SELECT 1 FROM users WHERE id = ?", (current_user.id,), one=True):
+                    return account_gone()
+                flash(f"The year {year} no longer exists, so the changes were not saved.", "error")
+                return redirect(url_for("index"))
+            if changed:
+                flash("Your National Country was changed meanwhile, so nothing was saved. Check "
+                      "it and save again.", "error")
+                return redirect(url_for("national", year=year))
+            flash("National Country updated." if country else
+                  "National Country removed." if saved else "Nothing changed.",
+                  "success" if country or saved else "info")
+            return redirect(url_for("dashboard", year=year))
+        return render_template("national_country.html", y=year_row, country=saved, form=None,
+                               year_days=days_in_year(year))
 
     @app.route("/favorites/countries", methods=["POST"])
     @login_required

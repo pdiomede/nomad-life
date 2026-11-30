@@ -81,6 +81,7 @@ class CountryTotal:
     share: float
     so_far: int
     is_base: bool
+    is_national: bool = False
 
 
 @dataclass
@@ -134,6 +135,11 @@ class PackageData:
     include_notes: bool = False
     not_logged_days: int = 0   # days no stay covers, past or future: counted for no country
     holder: str = ""         # whose package this is: the name from Settings, or the email
+    national_country: str = ""  # the country where the holder was born, "" when not set
+    national_iso: str = ""
+    national_days: int = 0
+    national_so_far: int = 0
+    national_goal: int | None = None  # the most days the holder aims to spend there, if any
 
     @property
     def root(self):
@@ -209,9 +215,10 @@ def timeline_csv(data):
 
 
 def country_totals_csv(data):
-    rows = [[c.country, c.iso, c.days, f"{c.share:.1f}%", c.so_far, "yes" if c.is_base else "no"]
-            for c in data.countries]
-    return _csv(["country", "iso_code", "days", "share_of_year", "so_far", "is_base"], rows)
+    rows = [[c.country, c.iso, c.days, f"{c.share:.1f}%", c.so_far, "yes" if c.is_base else "no",
+             "yes" if c.is_national else "no"] for c in data.countries]
+    return _csv(["country", "iso_code", "days", "share_of_year", "so_far", "is_base",
+                 "is_national"], rows)
 
 
 # ---------- safe names inside the ZIP ----------
@@ -302,10 +309,13 @@ def _fmt_size(size):
 def summary_blocks(data):
     """The report as a list of (kind, content) blocks. The PDF renders these; tests read them."""
     y = data.period.label
+    home_name = (country_label(data.national_country, data.national_iso)
+                 if data.national_country else "")
     blocks = [
         ("title", f"Accountant package {y}"),
         ("meta", ([f"Prepared for: {data.holder}"] if data.holder else []) + [
             f"Base: {data.base_city}, {country_label(data.base_country, data.base_iso)}",
+        ] + ([f"National country: {home_name}"] if home_name else []) + [
             f"Period: {human_date(data.period.start)} to {human_date(data.period.end)} "
             f"({data.total_days} days)",
             f"Generated: {human_date(data.generated_at)} {data.generated_at:%H:%M} UTC",
@@ -319,6 +329,11 @@ def summary_blocks(data):
         (f"At least {data.threshold} days in base country", yes_no),
         ("Days abroad", str(data.abroad_days)),
     ]
+    if home_name:
+        full_year.append((f"Days in national country, {home_name}",
+                          f"{data.national_days} of {data.total_days}"))
+        if data.national_goal is not None:
+            full_year.append(("Days goal in national country (at most)", str(data.national_goal)))
     if data.not_logged_days:
         full_year.append(("Days without a stay (not counted)", str(data.not_logged_days)))
     if data.status == "past":
@@ -330,7 +345,8 @@ def summary_blocks(data):
                 ("Days elapsed", f"{data.elapsed} of {data.total_days}"),
                 (f"Days in base country, {base_name}", str(data.base_so_far)),
                 ("Days abroad", str(data.abroad_so_far)),
-            ] + ([("Days without a stay so far (not counted)",
+            ] + ([(f"Days in national country, {home_name}", str(data.national_so_far))]
+                 if home_name else []) + ([("Days without a stay so far (not counted)",
                    str(data.elapsed - data.base_so_far - data.abroad_so_far))]
                  if data.elapsed > data.base_so_far + data.abroad_so_far else [])),
             ("heading", "Full year with planned trips"),
@@ -351,7 +367,8 @@ def summary_blocks(data):
     columns = ["Country", "ISO", "Days", "Share"] + (["So far"] if so_far else [])
     rows = []
     for c in data.countries:
-        row = [c.country + (" (base)" if c.is_base else ""), c.iso or "-", str(c.days),
+        notes = [t for t, yes in (("base", c.is_base), ("national", c.is_national)) if yes]
+        row = [c.country + (f" ({', '.join(notes)})" if notes else ""), c.iso or "-", str(c.days),
                f"{c.share:.1f}%"]
         if so_far:
             row.append(str(c.so_far))
@@ -621,6 +638,13 @@ def readme_markdown(data):
     lines += [
         f"- **Base:** {md_escape(data.base_city)}, "
         f"{md_escape(country_label(data.base_country, data.base_iso))}",
+    ]
+    if data.national_country:
+        goal = ("" if data.national_goal is None else
+                f" (days goal: at most {data.national_goal})")
+        lines.append("- **National country:** " + md_escape(country_label(
+            data.national_country, data.national_iso)) + goal)
+    lines += [
         f"- **Period:** {human_date(data.period.start)} to {human_date(data.period.end)}",
         f"- **Generated:** {human_date(data.generated_at)} {data.generated_at:%H:%M} UTC by "
         f"Nomad Life v{md_escape(data.app_version)}",

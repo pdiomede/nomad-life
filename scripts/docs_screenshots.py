@@ -81,6 +81,7 @@ def seed(app, tmp, password):
     for client, email in ((user, USER), (admin, ADMIN)):
         client.post("/login", data={"email": email, "password": password})
     user.post("/year/new", data={"year": "2026", "base_city": "Lisbon", "base_country": "Portugal"})
+    user.post("/year/2026/national", data={"national_country": "Italy", "national_goal": "60"})
     user.post("/year/2026/base", data={"action": "upload", "kind": "rental_contract",
                                        "file": (pdf("Rental contract, Lisbon"),
                                                 "rental-contract-lisbon.pdf")},

@@ -235,5 +235,5 @@ class LeftoverTests(SwitchCase):
         self.assertIn('data-marker-text>', self.dashboard())
 
     def test_l4_numbers_in_line_without_subgrid(self):
-        self.assertIn("@supports not (grid-template-rows: subgrid) { .year-stats .stat-foot { min-height: 1.5em; } }",
+        self.assertIn("@supports not (grid-template-rows: subgrid) { .year-stats .stat-foot { min-height: calc(1.5em + 18px); } }",
                       read("static", "css", "style.css"))

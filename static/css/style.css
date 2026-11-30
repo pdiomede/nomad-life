@@ -324,6 +324,7 @@ main:focus { outline: none; }
 .stat { display: flex; flex-direction: column; gap: 6px; }
 .stat-label { font-size: 13px; color: var(--muted); font-weight: 500; }
 .year-stats .stat-label { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }  /* the dashboard's four cards: the same as the card titles below (h2) */
+.stat-label-note { font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--muted); white-space: nowrap; }  /* "Base (for Nomad Life)" */
 .stat-value { font-size: 26px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
 .stat-of { font-size: 15px; font-weight: 500; }
 .stat-base { position: relative; overflow: hidden; }
@@ -335,9 +336,12 @@ main:focus { outline: none; }
 /* Each card is its title, its number and what is under it (.stat-foot). A shared grid puts the
    numbers of the cards in a row on one line, whatever is under them (a bar, a sentence). */
 .stat-foot { display: flex; flex-direction: column; gap: 6px; }
-/* Browsers without subgrid (before about 2023): every foot is at least one line of text high,
-   so a bar and a sentence under the numbers leave them on one line. */
-@supports not (grid-template-rows: subgrid) { .year-stats .stat-foot { min-height: 1.5em; } }
+.stat-foot p { overflow-wrap: anywhere; }
+.stat-national .meter-tip { margin-top: -2px; }  /* room for the goal's triangle under the text */
+.goal-over { color: var(--error-text); font-weight: 600; white-space: nowrap; }
+/* Browsers without subgrid (before about 2023): every foot is at least one line of text and a
+   bar high (National Country has both), so the numbers stay on one line. */
+@supports not (grid-template-rows: subgrid) { .year-stats .stat-foot { min-height: calc(1.5em + 18px); } }
 @supports (grid-template-rows: subgrid) {
   .year-stats { grid-auto-rows: 1fr auto auto; row-gap: 0; margin-bottom: -12px; }  /* the cards' own 16px below */
   .year-stats .stat { grid-row: span 3; display: grid; grid-template-rows: subgrid; row-gap: 6px; }
@@ -441,6 +445,10 @@ main:focus { outline: none; }
   .meter span { forced-color-adjust: none; background: Highlight; }
   .meter i { forced-color-adjust: none; background: CanvasText; opacity: 1; }
 }
+/* The Days Goal of the National Country: a triangle over the bar, so it is told apart from the
+   183 tick by its shape too. Always shown, whatever the marker switch says. */
+.meter i.goal-marker { top: -7px; bottom: auto; width: 0; margin-left: -5px; border: 5px solid transparent; border-top: 6px solid var(--text); border-bottom: 0; background: none; opacity: 0.85; }
+@media (forced-colors: active) { .meter i.goal-marker { background: none; border-top-color: CanvasText; } }
 .meter-hot span { background: linear-gradient(90deg, #B6509E, #F25A5A); }
 
 .pill { display: inline-block; align-self: flex-start; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }

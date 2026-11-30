@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.1.8] - 2026-11-30
+
+### Added
+
+- **National Country:** the country where you were born and may be expected to pay taxes, one for your account, with its own card on the dashboard next to the Base. It counts your days there in the year (planned stays included) and takes a **Days Goal**, the most days you aim to spend there, one per year and optional: the card shows the days out of the goal and how many are left or over. Its bar is the whole year, with a triangle at the goal and the 183 day marker of the existing switch, and turns red over the goal or at 183 days (not at 183 when it is your base too). The gear, **Manage National Country**, opens its page (`/year/<year>/national`), in the style of the Base's.
+- The National Country has a **National** tag in Days per Country, listed there even without a day, and is in the accountant package: the PDF, `ReadMe.md` and a new last column of `country-totals.csv`, `is_national`. Delegates see the card, read only; the public calendar link never shows it. Settings and the privacy policy say so. Tests: `tests/test_national_country.py`.
+
+### Changed
+
+- The Base card is titled **Base (for Nomad Life)**.
+
+### Removed
+
+- The Year elapsed card, which gives its place to the National Country.
+
+### Fixed
+
+Bug hunt over the National Country before its release (8). Tests: `tests/test_fixes_218.py`.
+
+- A National Country page left open undid, without a word, what another year's page had saved since: an empty one removed the country and every year's Days Goal. It saves nothing and says the country changed meanwhile.
+- With a goal above 183, reaching 183 days turned the bar red while the text said days were left.
+- Without a goal, and with the marker off, nothing but the color said that 183 days were reached.
+- The card took the country's spelling from a stay instead of the one given in its page.
+- A right to left country name moved the number of days left out of its place.
+- The goal's triangle touched the text above the bar.
+- In browsers without CSS subgrid the numbers of the four cards were no longer on one line.
+- Settings, under Delegates, did not say that delegates see the National Country and its goals.
+
 ## [2.1.7] - 2026-11-09
 
 ### Fixed

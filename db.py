@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS users (
     last_name TEXT NOT NULL DEFAULT '',
     signup_ip TEXT NOT NULL DEFAULT '',
     last_login_ip TEXT NOT NULL DEFAULT '',
-    stripe_customer_id TEXT
+    stripe_customer_id TEXT,
+    -- The country where the person was born (2.2.0), '' when not set: one for every year.
+    national_country TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS years (
@@ -51,6 +53,8 @@ CREATE TABLE IF NOT EXISTS years (
     -- When (Unix time) the Google read last applied to the year was made: an older read, cached
     -- by another server process, is never applied after it.
     synced_read_at REAL NOT NULL DEFAULT 0,
+    -- The most days the person aims to spend in their national country this year (NULL: none).
+    national_goal INTEGER,
     UNIQUE (user_id, year)
 );
 
@@ -510,6 +514,10 @@ MIGRATIONS = [
                                       "NOT NULL DEFAULT 0",
                                       "UPDATE movements SET city_from_event = 1 "
                                       "WHERE google_event_id IS NOT NULL AND city != ''"]),
+    # The National Country of an account and its Days Goal, one per year (2.2.0).
+    ("users", "national_country", ["ALTER TABLE users ADD COLUMN national_country TEXT NOT NULL "
+                                   "DEFAULT ''"]),
+    ("years", "national_goal", ["ALTER TABLE years ADD COLUMN national_goal INTEGER"]),
 ]
 
 # Indexes and triggers on migrated columns: SCHEMA runs before the columns exist on an old

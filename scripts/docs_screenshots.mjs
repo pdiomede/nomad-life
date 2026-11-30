@@ -52,7 +52,8 @@ const SHOTS = [
       __callout("#country", 1); __type("#country", "ita");` },
   { name: "dashboard", path: "/year/2026", select: [".page-head", ".stats"], prep: `
       __callout(".year-tab.add", 1); __callout(".page-head .btn-primary", 2);
-      __callout(".stat-base .stat-gear", 3, "left");` },
+      __callout(".stat-base .stat-gear", 3, "left"); __callout(".stat-national .stat-gear", 4, "left");` },
+  { name: "national-country", path: "/year/2026/national", select: [".narrow"] },
   { name: "movements-table", path: "/year/2026", select: ["#movements"], prep: `document.getElementById("movements").open = true;` },
   { name: "calendar", path: "/year/2026", wait: 300, select: [".cal-card"], prep: `document.querySelector(".cal-card").open = true;` },
   // The Google Calendar tab, as the server draws it with ?cal=google (the card opens on it).

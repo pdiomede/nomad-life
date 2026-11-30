@@ -25,8 +25,8 @@
   var syncMarkerSwitches = function () {
     var on = root.getAttribute("data-marker") === "off" ? "false" : "true";
     markerSwitches.forEach(function (sw) { sw.setAttribute("aria-checked", on); });
-    // With the marker on, the Days in Base country bar can be focused (Tab, or a tap on a
-    // phone) to show its tooltip, named by it for screen readers instead of the hidden text.
+    // With the marker on, the Days in Base country and National Country bars can be focused (Tab,
+    // or a tap on a phone) to show their tooltip, named by it for screen readers instead of the hidden text.
     document.querySelectorAll(".meter-tip[data-tip]").forEach(function (bar) {
       var text = bar.parentNode.querySelector("[data-marker-text]");
       if (on === "true") {

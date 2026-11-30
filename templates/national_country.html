@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui with context %}
+{% block title %}National Country {{ y.year }} | Nomad Life{% endblock %}
+{% block content %}
+<div class="narrow">
+  <a class="back" href="{{ url_for('dashboard', year=y.year) }}">&larr; Back to {{ y.year }}</a>
+  <div class="page-head">
+    <div>
+      <p class="eyebrow">National Country</p>
+      <h1>{% if country %}{{ ui.flag(country) }}{{ country }}{% else %}Choose your National Country{% endif %}</h1>
+    </div>
+  </div>
+
+  <section class="card">
+    <div class="card-head"><h2>Location</h2></div>
+    <form method="post" class="stack" data-submit-once>
+      {{ ui.csrf() }}
+      {# The country this page shows: one changed meanwhile on another year's page stays. #}
+      <input type="hidden" name="was" value="{{ form.was if form and 'was' in form else country }}">
+      <div class="grid-2">
+        <div class="field">
+          <label for="national_country">National Country</label>
+          <input id="national_country" name="national_country" maxlength="100" list="country-list" data-country-combo data-base-country="{{ y.base_country }}" autocomplete="off" value="{{ form.national_country if form else country }}" aria-describedby="national-help">
+        </div>
+        <div class="field">
+          <label for="national_goal">Days Goal in {{ y.year }}</label>
+          <input id="national_goal" name="national_goal" type="number" inputmode="numeric" min="0" max="{{ year_days }}" step="1" autocomplete="off" value="{{ form.national_goal if form else (y.national_goal if y.national_goal is not none else '') }}" placeholder="No goal" aria-describedby="national-help">
+        </div>
+      </div>
+      <p class="muted small" id="national-help">Your National Country is where you were born and may be expected to pay taxes. It is the same for all your years; leave it empty to remove it, with its goals. The Days Goal is the most days you aim to spend there in {{ y.year }}, and is optional.</p>
+      <div><button class="btn btn-primary" type="submit">Save</button></div>
+    </form>
+  </section>
+</div>
+{% include "_countries.html" %}
+{% endblock %}

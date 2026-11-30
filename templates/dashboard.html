@@ -54,12 +54,41 @@
 <section class="stats year-stats">
   <div class="card stat stat-base">
     <div class="stat-head">
-      <p class="stat-label">Base</p>
+      <p class="stat-label">Base <span class="stat-label-note">(for Nomad Life)</span></p>
       {% if share %}<a class="fold-gear stat-gear" href="{{ base_url(y.year) }}" data-tip="Base country and its documents" aria-label="Base country and its documents"></a>
       {% else %}<a class="fold-gear stat-gear" href="{{ base_url(y.year) }}" data-tip="Manage Base country" aria-label="Manage Base country"></a>{% endif %}
     </div>
     <p class="stat-value">{{ y.base_city }}</p>
     <div class="stat-foot"><p class="muted">{{ ui.flag(y.base_country) }}{{ y.base_country }}</p></div>
+  </div>
+  {# The country where the person was born, one for the account: its days against the year's
+     Days Goal (a maximum, the triangle on the bar) and the line, which is one to stay under
+     there, unless it is the base too. A delegate sees it without the gear and the link. #}
+  {% set n = stats.national %}
+  <div class="card stat stat-national">
+    <div class="stat-head">
+      <p class="stat-label">National Country</p>
+      {% if not share %}<a class="fold-gear stat-gear" href="{{ url_for('national', year=y.year) }}" data-tip="Manage National Country" aria-label="Manage National Country"></a>{% endif %}
+    </div>
+    {% if n %}
+    {% set n_marker = (('At least ' ~ stats.threshold ~ ' days') if n.same_as_base else (stats.threshold ~ ' days reached')) if n.reached else ((stats.threshold - n.days) ~ ' day' ~ ('' if stats.threshold - n.days == 1 else 's') ~ (' short of ' if n.same_as_base else ' before ') ~ stats.threshold) %}
+    <p class="stat-value">{{ n.days }} <span class="muted stat-of">/ {% if n.goal is not none %}{{ n.goal }} goal{% else %}{{ stats.total }}{% endif %}</span></p>
+    <div class="stat-foot">
+      {# Red always says why: over the goal, or the line reached (also under a higher goal). #}
+      <p class="muted">{{ ui.flag(n.country) }}<bdi>{{ n.country }}</bdi>{% if n.over %}, <span class="goal-over">{{ -n.left }} day{{ '' if n.left == -1 else 's' }} over</span>{% elif n.hot %}, <span class="goal-over">{{ stats.threshold }} days reached</span>{% elif n.goal is not none %}, {% if n.left == 0 %}<span class="nowrap">goal reached</span>{% else %}<span class="nowrap">{{ n.left }} day{{ '' if n.left == 1 else 's' }} left</span>{% endif %}{% endif %}</p>
+      <div class="meter-tip {{ 'is-ok' if n.reached == n.same_as_base else 'is-short' }}" data-tip="{{ n_marker }}">
+        <div class="meter{% if n.hot %} meter-hot{% endif %}" aria-hidden="true">
+          <span style="width: {{ (n.days * 100 / stats.total) | round(1) }}%"></span>
+          <i class="day-marker" style="left: {{ (stats.threshold * 100 / stats.total) | round(1) }}%"></i>
+          {% if n.goal is not none %}<i class="goal-marker" style="left: {{ n.goal_pct }}%"></i>{% endif %}
+        </div>
+      </div>
+      <p class="visually-hidden day-marker" data-marker-text>{{ n_marker }}</p>
+    </div>
+    {% else %}
+    <p class="stat-value"><span class="muted">Not set</span></p>
+    <div class="stat-foot"><p class="muted">{% if share %}No National Country{% else %}<a href="{{ url_for('national', year=y.year) }}">Choose your National Country</a>{% endif %}</p></div>
+    {% endif %}
   </div>
   <div class="card stat">
     <div class="stat-head">
@@ -87,11 +116,6 @@
     <p class="stat-label">Days outside Base country</p>
     <p class="stat-value">{{ stats.abroad_days }}</p>
     <div class="stat-foot"><p class="muted">{{ abroad_movements }} stay{{ '' if abroad_movements == 1 else 's' }} outside Base country</p></div>
-  </div>
-  <div class="card stat">
-    <p class="stat-label">Year elapsed</p>
-    <p class="stat-value">{{ stats.elapsed }} <span class="muted stat-of">/ {{ stats.total }}</span></p>
-    <div class="stat-foot"><div class="meter" aria-hidden="true"><span style="width: {{ (stats.elapsed * 100 / stats.total) | round(1) }}%"></span></div></div>
   </div>
 </section>
 
@@ -306,10 +330,10 @@
     </div>
     <p class="muted small">A day shared by two stays, such as a travel day, counts toward the stay that started later.</p>
     <ul class="bars">
-      {% for r in stats.rows %}
+      {% for r in stats.country_rows %}
       <li>
         <div class="row between">
-          <span>{{ ui.flag(r.country) }}{{ r.country }} {% if r.is_base %}<span class="tag">Base</span>{% endif %}</span>
+          <span>{{ ui.flag(r.country) }}{{ r.country }} {% if r.is_base %}<span class="tag">Base</span>{% endif %}{% if r.is_national %} <span class="tag">National</span>{% endif %}</span>
           <span class="muted small">{{ r.days }} day{{ '' if r.days == 1 else 's' }} ({{ r.so_far }} so far)</span>
         </div>
         <div class="meter {% if r.over_threshold and not r.is_base %}meter-hot{% endif %}">
