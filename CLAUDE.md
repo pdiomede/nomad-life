@@ -34,6 +34,7 @@ FLASK_DEBUG=1 .venv/bin/python app.py                     # debug mode (template
 - Layout fixes are tested by asserting the CSS rule text; check them in headless Chrome by reusing the `Cdp` class in `scripts/docs_screenshots.mjs` (Node 22).
 - The full suite takes about 2.5 minutes: run the affected files first.
 - Production deployment (gunicorn, nginx, systemd, backups, upgrades) is documented in `setup_vps.md`; server monitoring (Beszel, reached through an SSH tunnel) in `beszel.md`.
+- Production backups differ from `setup_vps.md` (the generic guide): nightly jobs in the app user's own crontab (`crontab -l`, not `/etc/cron.d`) save the database to `/home/paolo/backup/nomadlife`, then send it and the receipts (`uploads/`), encrypted with restic, to a Hetzner Storage Box. The scripts and notes are private, in `~/Projects/_vps/utils` on the Mac: read its README before giving backup advice, and keep its details out of this public repo. The backup before a deploy goes to that same folder (`--dest /home/paolo/backup/nomadlife --keep 14`), never `/var/backups/nomad-life`.
 
 - Without `FLASK_DEBUG=1`, Jinja templates are cached: restart the server after editing templates.
 - Static CSS/JS are cached for 7 days and linked with `?v=<asset_version>`, a hash of `style.css`, `theme.js`, `theme-init.js` and `docs.js` computed at startup, so edits reach browsers after a server restart without a version bump.
