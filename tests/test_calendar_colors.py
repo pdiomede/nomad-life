@@ -1,12 +1,11 @@
 """Calendar colors (1.12.16): a 16 color palette, a country's color chosen in the Nomad Life
-legend for every year, and the Google tab's events in the same colors."""
+legend for every year."""
 import json
 import os
 import re
 
 import app as appmod
 from tests.helpers import AppTestCase
-from tests.test_calendar_tabs import TabsCase, ev
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -59,7 +58,7 @@ class ColorPickerTests(AppTestCase):
     def pick(self, country, color, client=None, accept_json=True, year=2027):
         return (client or self.client).post("/calendar/colors", data={
             "country": country, "color": color, "year": str(year),
-            "back": f"/year/{year}?cal=local#calendar"},
+            "back": f"/year/{year}#calendar"},
             headers={"Accept": "application/json"} if accept_json else {})
 
     def test_the_picker_is_in_the_nomad_life_legend(self):
@@ -125,8 +124,8 @@ class ColorPickerTests(AppTestCase):
 
     def test_without_javascript_back_on_an_open_calendar(self):
         resp = self.pick("Thailand", "cal-9", accept_json=False)
-        self.assertEqual(resp.headers["Location"], "/year/2027?cal=local#calendar")
-        self.assertIn('<details class="card fold-card cal-card" open>', self.html(query="?cal=local"))
+        self.assertEqual(resp.headers["Location"], "/year/2027#calendar")
+        self.assertIn('<details class="card fold-card cal-card" open>', self.html())
 
     def test_assets(self):
         css = read("static", "css", "style.css")
@@ -135,58 +134,11 @@ class ColorPickerTests(AppTestCase):
         self.assertIn(".cal-color.is-closed .cal-color-menu { display: none; }", css)
         js = read("static", "js", "theme.js")
         block = js[js.index("function setupColorPicker(form)"):]
-        block = block[:block.index("  // Calendar card tabs")]
+        block = block[:block.index("  window.nlColorPickers")]
         self.assertIn("Object.keys(j.colors || {}).forEach", block)
         self.assertIn("td[data-c=", block)
         self.assertIn('if (e.key === "Escape")', block)
-        self.assertIn('document.dispatchEvent(new CustomEvent("nl:calcolors", { detail: { key: form.getAttribute("data-key") } }));', block)
         self.assertIn('field.name = "color"; field.value = choice.value;', block)
-        self.assertIn('document.addEventListener("nl:calcolors"', js)
-
-
-class GoogleColorsTests(TabsCase):
-    def setUp(self):
-        super().setUp()
-        self.add_movement(2026, "Bangkok", "Thailand", "2026-01-18", "2026-01-30")
-        self.connect()
-        self.choose()
-
-    def fragment(self):
-        return self.client.get("/year/2026/calendar/google").get_data(as_text=True)
-
-    def google_color(self, html, title):
-        # Since 1.12.19 the Google legend has the picker (aria-label "Color of <title>...").
-        m = re.search(r'class="cal-swatch cal-color-btn (cal-[a-z0-9]+)" aria-haspopup="true" '
-                      r'aria-expanded="false" aria-label="Color of ' + re.escape(title) + r'[: (]', html)
-        return m.group(1) if m else None
-
-    def nomad_color(self, key):
-        # With Google connected the Nomad Life legend has plain squares that follow it.
-        m = re.search(r'<i class="cal-swatch (cal-[a-z0-9]+)" aria-hidden="true" data-legend-key="'
-                      + re.escape(key) + '"', self.dashboard())
-        return m.group(1) if m else None
-
-    def test_events_take_their_countrys_color(self):
-        self.google.events = [ev("Thailand", "2026-02-01", "2026-02-03"), ev("Bangkok", "2026-03-01", "2026-03-02"),
-                              ev("Lisbon", "2026-04-01", "2026-04-02"), ev("Dentist", "2026-05-01", "2026-05-01")]
-        html = self.fragment()
-        nomad = self.nomad_color("thailand")
-        self.assertIsNotNone(nomad)
-        self.assertEqual(self.google_color(html, "Thailand"), nomad)
-        self.assertEqual(self.google_color(html, "Bangkok"), nomad)  # a city of the year's stays
-        dentist = self.google_color(html, "Dentist")
-        self.assertNotIn(dentist, (nomad, "cal-base", None))
-
-    def test_a_country_code_matches_too(self):
-        self.google.events = [ev("TH", "2026-02-01", "2026-02-03")]
-        self.assertEqual(self.google_color(self.fragment(), "TH"), self.nomad_color("thailand"))
-
-    def test_a_changed_color_shows_in_the_next_google_view(self):
-        self.google.events = [ev("Thailand", "2026-02-01", "2026-02-03")]
-        self.fragment()
-        self.client.post("/calendar/colors", data={"country": "Thailand", "color": "cal-12", "year": "2026"},
-                         headers={"Accept": "application/json"})
-        self.assertEqual(self.google_color(self.fragment(), "Thailand"), "cal-12")  # the cached events, new colors
 
 
 class ColorReviewTests(ColorPickerTests):
@@ -197,7 +149,7 @@ class ColorReviewTests(ColorPickerTests):
         self.assertIn('aria-haspopup="true" aria-expanded="false" aria-label="Color of Thailand', html)
         js = read("static", "js", "theme.js")
         block = js[js.index("function setupColorPicker(form)"):]
-        block = block[:block.index("  // Calendar card tabs")]
+        block = block[:block.index("  window.nlColorPickers")]
         self.assertIn('btn.addEventListener("click", function () { setOpen(btn.getAttribute("aria-expanded") !== "true"); });', block)
         self.assertNotIn('btn.addEventListener("focus", place)', block)  # focus alone no longer opens
         self.assertIn('form.classList.add("js-picker");', block)
@@ -216,14 +168,6 @@ class ColorReviewTests(ColorPickerTests):
             self.assertEqual(conn.execute("SELECT count(*) FROM country_colors").fetchone()[0], 0)
         self.assertNotIn(answer["colors"]["atlantis"], ("cal-9", "cal-12"))
 
-    def test_3_a_city_of_two_countries_matches_neither(self):
-        palette = appmod.calendar_palette(
-            [{"city": "Santiago", "country": "Spain"}, {"city": "Santiago", "country": "Chile"},
-             {"city": "Rome", "country": "Italy"}],
-            {"spain": "cal-1", "chile": "cal-2", "italy": "cal-3"})
-        self.assertNotIn("santiago", palette)
-        self.assertEqual(palette["rome"], "cal-3")
-
     def test_4_pink_chosen_for_another_country_moves_the_base(self):
         colors = self.pick("Thailand", "cal-base").get_json()["colors"]
         self.assertEqual(colors["thailand"], "cal-base")
@@ -232,10 +176,23 @@ class ColorReviewTests(ColorPickerTests):
 
     def test_5_an_error_without_javascript_keeps_the_message_in_view(self):
         resp = self.pick("Thailand", "red", accept_json=False)
-        self.assertEqual(resp.headers["Location"], "/year/2027?cal=local")
+        self.assertEqual(resp.headers["Location"], "/year/2027")
 
     def test_6_a_huge_year_is_no_year(self):
         resp = self.client.post("/calendar/colors", data={"country": "Thailand", "color": "cal-9", "year": "9" * 30},
                                 headers={"Accept": "application/json"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["colors"], {})
+
+
+class LegendOrderTests(AppTestCase):
+    def test_the_base_leads(self):
+        self.signup()
+        self.new_year(2026)
+        self.add_movement(2026, "Rome", "Italy", "2026-02-01", "2026-03-20")  # more days than the base's stay
+        self.add_movement(2026, "Lisbon", "Portugal", "2026-04-01", "2026-04-02")
+        html = self.client.get("/year/2026").get_data(as_text=True)
+        legend = html[html.index('class="cal-legend'):]
+        legend = legend[:legend.index("</ul>")]
+        self.assertEqual(re.findall(r'<span dir="auto">([^<]+)</span>', legend)[:2], ["Portugal", "Italy"])
+        self.assertIn('data-tip="Sun 1 Feb 2026 \U0001F1EE\U0001F1F9 Italy"', html)  # no colon

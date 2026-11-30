@@ -56,8 +56,8 @@ const SHOTS = [
   { name: "national-country", path: "/year/2026/national", select: [".narrow"] },
   { name: "movements-table", path: "/year/2026", select: ["#movements"], prep: `document.getElementById("movements").open = true;` },
   { name: "calendar", path: "/year/2026", wait: 300, select: [".cal-card"], prep: `document.querySelector(".cal-card").open = true;` },
-  // The Google Calendar tab, as the server draws it with ?cal=google (the card opens on it).
-  { name: "calendar-google", path: "/year/2026?cal=google", wait: 300, select: [".cal-card"] },
+  // An AUTO year's calendar, the connected Google calendar's (2025 runs in AUTO in the demo).
+  { name: "calendar-google", path: "/year/2025", wait: 300, select: [".cal-card"] },
   // AUTO next to the year (2025 runs in AUTO in the demo), and the review before turning 2026 to AUTO.
   { name: "sync-switch", path: "/year/2025", select: [".page-head"] },
   { name: "sync-review", path: "/year/2026/sync", select: [".sync-review"] },

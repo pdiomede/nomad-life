@@ -1054,16 +1054,16 @@
   openMovements();
   window.addEventListener("hashchange", openMovements);
 
-  // The Nomad Life legend's color picker: a country's square opens the palette (CSS, on hover
+  // The calendar legend's color picker: a country's square opens the palette (CSS, on hover
   // and focus). Here a choice is saved with fetch and the whole year is recolored in place from
-  // the server's answer (a choice can move other countries' automatic colors), the Google tab
-  // reloads with the same colors, Escape closes the menu, and it opens inward near the edge.
+  // the server's answer (a choice can move other countries' automatic colors), Escape closes
+  // the menu, and it opens inward near the edge.
   var CAL_COLOR = /(^|\s)cal-(base|\d+)(?=\s|$)/g;
   function setCalColor(el, color) {
     el.className = el.className.replace(CAL_COLOR, " ").replace(/\s+/g, " ").trim() + " " + color;
   }
-  // With Google connected the picker is in the Google tab, whose view theme.js loads later:
-  // setupColorPicker runs again for each view it inserts (window.nlColorPickers).
+  // Refresh Calendar puts a new view in the page: setupColorPicker runs again on it
+  // (window.nlColorPickers).
   function setupColorPicker(form) {
     if (form.classList.contains("js-picker")) return;
     var btn = form.querySelector(".cal-color-btn");
@@ -1093,7 +1093,7 @@
       if (!form.contains(e.relatedTarget)) btn.setAttribute("aria-expanded", "false");
     });
     document.addEventListener("mousedown", function (e) {
-      if (!form.isConnected) return;  // a Google view replaced since
+      if (!form.isConnected) return;  // a view replaced since (Refresh Calendar)
       if (!form.contains(e.target) && btn.getAttribute("aria-expanded") === "true") setOpen(false);
     });
     form.addEventListener("submit", function (e) {
@@ -1108,7 +1108,7 @@
           Object.keys(j.colors || {}).forEach(function (key) {
             var color = j.colors[key];
             var safe = window.CSS && CSS.escape ? CSS.escape(key) : key;
-            document.querySelectorAll('td[data-c="' + safe + '"], [data-legend-key="' + safe + '"]').forEach(function (el) { setCalColor(el, color); });
+            document.querySelectorAll('td[data-c="' + safe + '"]').forEach(function (el) { setCalColor(el, color); });
             document.querySelectorAll("[data-cal-color]").forEach(function (f) {
               if (f.getAttribute("data-key") !== key) return;
               var b = f.querySelector(".cal-color-btn");
@@ -1121,10 +1121,8 @@
           });
           setOpen(false);
           btn.focus();
-          // An event that is no country of the year (Dentist) is not in the year's map.
           var mine = (j.colors || {})[form.getAttribute("data-key")] || (j.color !== "auto" ? j.color : "");
           if (status) { status.textContent = ""; setTimeout(function () { status.textContent = j.country + " is now " + (j.names[mine] || "recolored") + "."; }, 60); }
-          document.dispatchEvent(new CustomEvent("nl:calcolors", { detail: { key: form.getAttribute("data-key") } }));
         })
         .catch(function () {
           // The plain post shows the server's message; submit() sends no button value.
@@ -1173,26 +1171,16 @@
     }
   }
 
-  // Calendar card tabs (with a Google Calendar connected): Nomad Life and Google Calendar.
-  // They are links (?cal=google renders the Google view on the server); here a click swaps
-  // the two views in place, opens the card when it is folded, and loads the Google view once
-  // from its fragment URL. The address keeps no ?cal, so a reload never waits on Google. A
-  // failed load follows the link instead, if the Google tab is still the one chosen. The
-  // refresh icon (Refresh Calendar) reads the calendar from Google again (?refresh=1), keeping
-  // the view on screen until the new one arrives.
-  document.querySelectorAll("[data-cal-tabs]").forEach(function (nav) {
+  // Refresh Calendar (an AUTO year's calendar): reads the calendar from Google again and puts
+  // the new view in place; the one on screen stays until it arrives, and when Google does not
+  // answer. Without JavaScript the icon is a link that loads the page with ?refresh=1.
+  document.querySelectorAll("[data-cal-tools]").forEach(function (tools) {
     var card = document.querySelector(".cal-card");
-    var local = card && card.querySelector('[data-cal-panel="local"]');
-    var google = card && card.querySelector('[data-cal-panel="google"]');
-    if (!local || !google) return;
-    var wrap = nav.closest(".fold-wrap");
-    var tabs = nav.querySelectorAll("[data-cal-tab]");
-    var googleTab = nav.querySelector('[data-cal-tab="google"]');
-    var refresh = nav.querySelector("[data-cal-refresh]");
-    var status = wrap && wrap.querySelector("[data-cal-status]");
-    var loaded = google.children.length > 0;
-    var latest = 0;  // only the newest request may change the Google view
+    var panel = card && card.querySelector("[data-cal-panel]");
+    var refresh = tools.querySelector("[data-cal-refresh]");
+    var status = document.querySelector("[data-cal-status]");
     var refreshing = false;
+    if (!panel || !refresh || !window.fetch) return;
     function say(text) {
       // A live region that is always in the page: screen readers hear each change.
       if (!status) return;
@@ -1201,155 +1189,56 @@
     }
     function spin(on) {
       refreshing = on;
-      if (refresh) refresh.classList.toggle("is-spinning", on);
+      refresh.classList.toggle("is-spinning", on);
+      if (on) panel.setAttribute("aria-busy", "true"); else panel.removeAttribute("aria-busy");
     }
-    function fetchView(fresh) {
-      return fetch(googleTab.getAttribute("data-src") + (fresh ? "?refresh=1" : ""), { credentials: "same-origin", headers: { Accept: "text/html" } })
+    function reload() {
+      spin(true);
+      fetch(tools.getAttribute("data-src"), { credentials: "same-origin", headers: { Accept: "text/html" } })
         .then(function (r) {
           if (r.headers.get("X-Nomad-Synced") && !r.redirected) {
-            // An AUTO year's movements changed with this read (or it went back to MANUAL):
-            // the whole page shows them, opened on the Google tab, with the server's message.
-            loadPage(googleTab.href);
+            // The movements changed with this read (or the year went back to MANUAL): the
+            // whole page shows them, with the server's message.
+            loadPage(tools.getAttribute("data-page"));
             return new Promise(function () {});  // the page is going away
           }
           if (!r.ok || r.redirected) throw new Error("not loaded");  // a sign in page, an error
           return r.text();
-        });
-    }
-    function refreshed() {
-      // The server keeps its last read when Google does not answer a refresh, and says so.
-      say(google.querySelector("[data-cal-refresh-failed]") ? "Could not refresh the calendar." : "Calendar refreshed.");
-    }
-    function show(html) {
-      google.innerHTML = html;
-      window.nlColorPickers(google);  // the colors are chosen in this tab's legend
-    }
-    function recolored(key) {
-      // A color chosen in this tab's legend: the view is read again (Google's events are
-      // kept a minute, so no new call) and stays until the new one replaces it; the focus
-      // goes back to the same square.
-      var mine = ++latest;
-      var focused = google.contains(document.activeElement);
-      fetchView(false)
-        .then(function (html) {
-          if (mine !== latest) return;
-          show(html);
-          if (!focused || !key) return;
-          google.querySelectorAll("[data-cal-color]").forEach(function (f) {
-            if (f.getAttribute("data-key") === key) f.querySelector(".cal-color-btn").focus();
-          });
         })
-        .catch(function () { /* the colors on screen stay; the next view shows the change */ });
-    }
-    function reload() {
-      // Refresh Calendar on a view already shown: it stays until the new one replaces it.
-      var mine = ++latest;
-      spin(true);
-      google.setAttribute("aria-busy", "true");
-      fetchView(true)
         .then(function (html) {
-          if (mine !== latest) return;
-          show(html);
-          refreshed();
+          if (document.querySelector("[data-sync-down]") && html.indexOf("data-cal-refresh-failed") < 0) {
+            loadPage(tools.getAttribute("data-page"));  // "did not answer" is no longer true
+            return;
+          }
+          panel.innerHTML = html;
+          window.nlColorPickers(panel);
+          // The server keeps its last read when Google does not answer a refresh, and says so.
+          say(panel.querySelector("[data-cal-refresh-failed]") ? "Could not refresh the calendar." : "Calendar refreshed.");
+          spin(false);
         })
         .catch(function () {
-          if (mine !== latest) return;
-          var old = google.querySelector("[data-cal-refresh-failed]");
+          var old = panel.querySelector("[data-cal-refresh-failed]");
           if (old) old.remove();
           var note = document.createElement("p");
           note.className = "small cal-notice";
           note.setAttribute("data-cal-refresh-failed", "");
           note.textContent = "Could not refresh the calendar. Try again in a moment.";
-          google.insertBefore(note, google.firstChild);
+          panel.insertBefore(note, panel.firstChild);
           say("Could not refresh the calendar.");
-        })
-        .then(function () {
-          if (mine !== latest) return;
-          google.removeAttribute("aria-busy");
           spin(false);
         });
     }
-    function load(fresh) {
-      // The first view of the Google tab (fresh when it comes from Refresh Calendar).
-      var mine = ++latest;
-      loaded = true;
-      if (fresh) spin(true);
-      google.setAttribute("aria-busy", "true");
-      google.textContent = "";
-      var note = document.createElement("p");
-      note.className = "muted small cal-source";
-      note.textContent = "Loading Google Calendar…";
-      google.appendChild(note);
-      fetchView(fresh)
-        .then(function (html) {
-          if (mine !== latest) return;
-          show(html);
-          google.removeAttribute("aria-busy");
-          if (fresh) { spin(false); refreshed(); }
-        })
-        .catch(function () {
-          if (mine !== latest) return;
-          if (fresh) spin(false);
-          if (googleTab.getAttribute("aria-current") === "page") {
-            loadPage(googleTab.href);
-          } else {
-            loaded = false;  // Nomad Life was chosen meanwhile: load again on the next click
-            google.textContent = "";
-            google.removeAttribute("aria-busy");
-          }
-        });
-    }
-    function choose(tab, noLoad) {
-      var which = tab.getAttribute("data-cal-tab");
-      tabs.forEach(function (t) {
-        if (t === tab) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
-      });
-      card.open = true;
-      local.hidden = which !== "local";
-      google.hidden = which !== "google";
-      // The Google tab's icons (Refresh Calendar, open in Google Calendar) show with it only.
-      if (wrap) wrap.classList.toggle("cal-on-google", which === "google");
-      try {
-        var url = new URL(window.location.href);
-        url.searchParams.delete("cal");
-        history.replaceState(history.state, "", url.pathname + url.search + url.hash);
-      } catch (err) { /* old browsers: the address stays as it was */ }
-      if (which === "google" && !loaded && !noLoad) load();
-    }
-    nav.addEventListener("click", function (e) {
-      if (e.target.closest(".cal-open")) return;  // a plain link to Google Calendar, new tab
+    refresh.addEventListener("click", function (e) {
       if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      if (refresh && e.target.closest("[data-cal-refresh]")) {
-        e.preventDefault();
-        if (refreshing) return;  // a refresh is already on its way
-        card.open = true;  // also when the card was folded on the Google tab
-        if (googleTab.getAttribute("aria-current") !== "page") choose(googleTab, true);
-        if (loaded) reload(); else load(true);
-        return;
-      }
-      var tab = e.target.closest("[data-cal-tab]");
-      if (!tab) return;
       e.preventDefault();
-      choose(tab);
-    });
-    // A color changed: the Google view shown takes it at once, a hidden one when it shows.
-    document.addEventListener("nl:calcolors", function (e) {
-      if (!google.hidden && loaded) recolored(e.detail && e.detail.key);
-      else { loaded = false; google.textContent = ""; }
+      card.open = true;  // also when the card was folded
+      if (!refreshing) reload();
     });
     // Refresh Calendar is a button (role="button"): Space presses it too.
-    nav.addEventListener("keydown", function (e) {
-      if (e.key === " " && e.target.closest("[data-cal-refresh]")) {
-        e.preventDefault();
-        refresh.click();
-      }
-    });
-    // "Try again" in the Google view, after Google did not answer.
-    google.addEventListener("click", function (e) {
-      var retry = e.target.closest("[data-cal-retry]");
-      if (!retry || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    refresh.addEventListener("keydown", function (e) {
+      if (e.key !== " ") return;
       e.preventDefault();
-      load();
+      refresh.click();
     });
   });
 

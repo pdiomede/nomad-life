@@ -54,7 +54,7 @@ class AppTestCase(unittest.TestCase):
             # Emails are recorded at once, so tests can read the outbox right after a request.
             "EMAIL_IN_BACKGROUND": False,
         })
-        appmod._events_cache.clear()  # the Google tab's short cache is per process
+        appmod._events_cache.clear()  # the short cache of Google's events is per process
         appmod._events_failures.clear()
         self.client = self.app.test_client()
         self.outbox = []

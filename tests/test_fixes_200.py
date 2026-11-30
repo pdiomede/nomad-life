@@ -292,7 +292,8 @@ class UiReviewTests(SyncCase):
     def test_5_city_country_events_share_their_countrys_color(self):
         self.add_movement(2026, "Lisbon", "Portugal", "2026-02-01", "2026-02-05")
         self.events(gev("g1", "Lisbon, Portugal", "2026-02-01", "2026-02-06"))
-        html = self.client.get("/year/2026/calendar/google").get_data(as_text=True)
+        self.turn_auto()
+        html = self.dashboard()
         self.assertIn('<input type="hidden" name="country" value="Portugal">', html)
         self.assertIn('class="cal-swatch cal-color-btn cal-base" aria-haspopup="true" aria-expanded="false" '
                       'aria-label="Color of Lisbon, Portugal:', html)

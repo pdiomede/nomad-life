@@ -254,7 +254,7 @@ class AssetsTests(SyncCase):
         js = open("static/js/theme.js", encoding="utf-8").read()
         self.assertIn('if (btn.getAttribute("aria-disabled") === "true") e.preventDefault();', js)
         self.assertIn('if (r.headers.get("X-Nomad-Synced") && !r.redirected) {', js)
-        self.assertIn("loadPage(googleTab.href);", js)
+        self.assertIn('loadPage(tools.getAttribute("data-page"));', js)
         self.assertIn('form.querySelectorAll(\'input[name="change"]\').forEach(function (box) { box.checked = on; });', js)
         css = open("static/css/style.css", encoding="utf-8").read()
         self.assertIn(".sync-chip.is-auto {", css)

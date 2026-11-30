@@ -1,6 +1,6 @@
 # Nomad Life
 
-> See [CHANGELOG.md](CHANGELOG.md) for the release history. Current version: **v2.1.9**.
+> See [CHANGELOG.md](CHANGELOG.md) for the release history. Current version: **v2.1.8**.
 
 Nomad Life is a small self-hosted web app that helps digital nomads keep track of where they spend each solar year, which matters when establishing a fiscal residence. It also stores the receipts that prove it.
 
@@ -11,7 +11,7 @@ Nomad Life is a small self-hosted web app that helps digital nomads keep track o
 - National Country: the country where you were born and may be expected to pay taxes, with a Days Goal (a maximum) per year and its own day counter on the dashboard, in Days per Country and in the accountant package.
 - Upload receipts per movement and documents for the base. Each file is stored as a ZIP, with a size limit per receipt and a storage quota per user.
 - Accountant package (Pro and Nomad+): one ZIP per year with a PDF summary, your timeline and country totals as spreadsheets, and every receipt.
-- Calendar Integration: connect a Google Calendar in Settings and choose one calendar Nomad Life can use.
+- Calendar Integration: connect a Google Calendar in Settings and choose one calendar Nomad Life can use. The dashboard shows one calendar: the Nomad Life one in a MANUAL year, the Google one in an AUTO year.
 - AUTO movements (2.0.0): switch a year from MANUAL to AUTO next to its number, and its movements follow the connected Google calendar (events named after a place, like "Italy", "Rome, Italy" or "Austin, Texas"). Turning AUTO on first shows the differences to apply; Google Calendar wins afterwards, while notes and receipts stay. Disconnecting or changing the calendar puts AUTO years back to MANUAL until they are reviewed again.
 - Delegates (2.1.0): in Settings, invite up to 5 people, such as your accountant, to view your account read only with their own Nomad Life account: the dashboard, movements, notes, receipts and the accountant package. Remove them at any time.
 - Support tickets between users and the operator, and an admin area for accounts, plans and security activity.
@@ -60,7 +60,7 @@ All settings live in `config.env` (see `config.env.example`), which is git ignor
 Calendar Integration (Settings, or the gear next to the dashboard's Calendar title) lets each user connect a Google account and choose one calendar they can edit. It stays off until the server has a Google OAuth client:
 
 1. In [Google Cloud](https://console.cloud.google.com), create a project and enable the **Google Calendar API** (APIs & Services -> Library).
-2. Set up the consent screen (Google Auth Platform): app name, support email, privacy policy and terms URLs, audience **External**, and the scopes `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.events.readonly` (the chosen calendar's events, shown in the dashboard calendar's Google Calendar tab). While the app is in Testing, add the Google addresses that may connect as test users.
+2. Set up the consent screen (Google Auth Platform): app name, support email, privacy policy and terms URLs, audience **External**, and the scopes `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.events.readonly` (the chosen calendar's events, for the years in AUTO). While the app is in Testing, add the Google addresses that may connect as test users.
 3. Create an OAuth client (Clients -> Create client) of type **Web application**, with the authorized redirect URI `<APP_BASE_URL>/settings/calendar/google/callback`, for example `https://nomadlife.pro/settings/calendar/google/callback` (add `http://localhost:5050/settings/calendar/google/callback` for a local test).
 4. Put its values in `config.env` and restart the app:
 

@@ -307,7 +307,8 @@ class ChooseTests(CalendarCase):
         self.assertIn('<input type="hidden" name="action" value="calendar_unchoose">', chosen)
         self.assertIn('aria-label="Disconnect the calendar Trips">Disconnect</button>', chosen)
         head = html[html.index('<h2 id="calendar-title">'):]
-        self.assertIn('<span class="pill pill-ok">Connected</span>', head[:head.index("</div>")])
+        # This connection has no events permission: the head says what is missing (2.1.8).
+        self.assertIn('<span class="pill pill-warn">Allow events</span>', head[:head.index("</div>")])
         self.assertIn("Connected to <strong dir=\"auto\">ada@gmail.com</strong> Google account. "
                       "Nomad Life uses the Google calendar named \"<strong dir=\"auto\">Trips</strong>\".", html)
         self.assertIn("Nothing changed.", self.choose("trips@group.calendar.google.com"))

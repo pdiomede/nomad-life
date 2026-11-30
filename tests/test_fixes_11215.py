@@ -41,12 +41,6 @@ class MovementsReviewTests(AppTestCase):
         self.assertIn('<details class="card fold-card mv-card" id="movements" open>', self.html())
         self.assertIn('<details class="card fold-card mv-card" id="movements">', self.html())  # once only
 
-    def test_4_sort_links_keep_the_calendar_tab(self):
-        html = self.html("?cal=local")
-        self.assertIn('href="/year/2027?sort=dates&amp;dir=asc&amp;cal=local#movements"', html)
-        html = self.html("?cal=bogus")
-        self.assertIn('href="/year/2027?sort=dates&amp;dir=asc#movements"', html)
-
     def test_5_no_hidden_text_in_the_place(self):
         html = self.html()
         self.assertIn('aria-label="Spain, C14">', html)

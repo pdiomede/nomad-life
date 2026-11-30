@@ -1,0 +1,5 @@
+{# An AUTO year's calendar, the connected Google calendar's: in the dashboard, and loaded by
+   theme.js from /year/<year>/calendar/google after Refresh Calendar. No scripts here. #}
+{% if refresh_failed %}<p class="small cal-notice" data-cal-refresh-failed>Google did not answer, so this is the calendar as it was read a moment ago. Try again in a moment.</p>{% endif %}
+{% if not calendar.legend %}<p class="small cal-notice">No movements in {{ y.year }} yet: in AUTO they come from the events of your Google calendar named after a place, such as &ldquo;Italy&rdquo; or &ldquo;Rome, Italy&rdquo;.</p>{% endif %}
+{% with cal=calendar, picker=true %}{% include "_calendar_grid.html" %}{% endwith %}

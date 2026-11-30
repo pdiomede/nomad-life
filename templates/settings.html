@@ -48,11 +48,11 @@
 
   {# Google Calendar: connect, choose one calendar Nomad Life may edit, refresh, disconnect. #}
   <section class="card" id="calendar" aria-labelledby="calendar-title">
-    <div class="card-head"><h2 id="calendar-title">Calendar Integration</h2>{% if calendar and calendar.broken %}<span class="pill pill-warn">Connect again</span>{% elif calendar and not calendar.calendar_id %}<span class="pill pill-warn">Choose a calendar</span>{% elif calendar %}<span class="pill pill-ok">Connected</span>{% endif %}</div>
+    <div class="card-head"><h2 id="calendar-title">Calendar Integration</h2>{% if calendar and calendar.broken %}<span class="pill pill-warn">Connect again</span>{% elif calendar and not calendar.calendar_id %}<span class="pill pill-warn">Choose a calendar</span>{% elif calendar and not calendar_events_ok(calendar) %}<span class="pill pill-warn">Allow events</span>{% elif calendar %}<span class="pill pill-ok">Connected</span>{% endif %}</div>
     {% if not calendar_on and not calendar %}
     <p class="muted small">Calendar Integration is not set up on this server yet.</p>
     {% elif not calendar %}
-    <p class="muted small card-intro">Connect a Google Calendar to see it next to your Nomad Life calendar on the dashboard. Google is asked for the list of your calendars and to see their events, read only: Nomad Life never changes them.</p>
+    <p class="muted small card-intro">Connect a Google Calendar so a year can take its movements from it (AUTO, the switch next to the year): its dashboard then shows that calendar instead of the Nomad Life one. Google is asked for the list of your calendars and to see their events, read only. Only deleting a movement that came from an event can delete that event too, after you confirm and Google asks you.</p>
     <form method="post" action="{{ url_for('calendar_connect') }}">
       {{ ui.csrf() }}
       <button class="btn btn-ghost" type="submit"><span class="btn-icon icon-connect" aria-hidden="true"></span>Connect Google Calendar</button>
@@ -99,6 +99,13 @@
     </form>
     {% else %}
     <p class="muted small">This Google account has no calendar you can edit. Create one in Google Calendar, then refresh the list.</p>
+    {% endif %}
+    {% if calendar_on and not calendar.broken and not calendar_events_ok(calendar) %}
+    <p class="small cal-broken">Google does not let Nomad Life see your events yet, so a year cannot be in AUTO.{% if calendar.calendar_id %} Your calendar stays chosen.{% endif %}</p>
+    <form method="post" action="{{ url_for('calendar_connect') }}">
+      {{ ui.csrf() }}
+      <button class="btn btn-primary" type="submit">Allow events</button>
+    </form>
     {% endif %}
     <div class="row gap-sm cal-link-actions">
       {# Only while choosing: with a calendar chosen, its Disconnect brings the list back. #}

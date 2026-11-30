@@ -9,7 +9,6 @@ from unittest import mock
 
 import app as appmod
 from tests.helpers import AppTestCase, ref
-from tests.test_calendar_tabs import TabsCase, ev
 from tests.test_admin_activity_export import ActivityMenuCase
 from tests.test_support import SupportBase
 
@@ -160,20 +159,6 @@ class ReceiptsReviewTests(AppTestCase):
         row = self.doc()
         self.assertEqual(self.member(row)[0], "_CON.pdf")
         self.assertIn("_CON.zip", self.client.get(f"/documents/{row['id']}").headers["Content-Disposition"])
-
-
-class GoogleTooltipFlagTests(TabsCase):
-    def test_flags_in_the_google_tooltips(self):
-        self.add_movement(2026, "Bangkok", "Thailand", "2026-01-18", "2026-01-30")
-        self.connect()
-        self.choose()
-        self.google.events = [ev("Italy", "2026-02-01", "2026-02-01"), ev("Bangkok", "2026-03-01", "2026-03-01"),
-                              ev("Dentist", "2026-05-01", "2026-05-01")]
-        html = self.client.get("/year/2026/calendar/google").get_data(as_text=True)
-        self.assertIn('data-tip="Sun 1 Feb 2026 \U0001F1EE\U0001F1F9 Italy"', html)
-        self.assertIn('data-tip="Sun 1 Mar 2026 \U0001F1F9\U0001F1ED Bangkok"', html)  # a city of the stays
-        self.assertIn('data-tip="Fri 1 May 2026 Dentist"', html)
-        self.assertIn('data-tip="Mon 2 Feb 2026 no event"', html)
 
 
 class SettingsReviewTests(AppTestCase):
@@ -437,4 +422,3 @@ class AuthReviewTests(SupportBase):
         fresh.post(link)  # the first link works again
         with self.db() as conn:
             self.assertIsNotNone(conn.execute("SELECT verified_at FROM users WHERE id = ?", (uid,)).fetchone()[0])
-

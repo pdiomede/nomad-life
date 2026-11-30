@@ -137,10 +137,14 @@ def seed(app, tmp, password):
 
 
 # The demo account's Google Calendar (Calendar Integration): a calendar "Travel plans" whose
-# events the dashboard's Google Calendar tab shows and an AUTO year syncs (titles named after a
+# events an AUTO year syncs and shows (titles named after a
 # place; "Christmas in Lisbon" is not one). Google itself is never called: google_api answers
 # with these events.
-DEMO_GOOGLE_EVENTS = [("Lisbon, Portugal", "2026-01-01", "2026-03-03"), ("Madrid, Spain", "2026-03-03", "2026-03-07"),
+DEMO_GOOGLE_EVENTS = [("Lisbon, Portugal", "2025-01-01", "2025-03-14"), ("Barcelona, Spain", "2025-03-14", "2025-04-06"),
+                      ("Lisbon, Portugal", "2025-04-06", "2025-06-20"), ("Vienna, Austria", "2025-06-20", "2025-07-04"),
+                      ("Dentist", "2025-07-08", "2025-07-08"), ("Lisbon, Portugal", "2025-07-05", "2025-09-01"),
+                      ("Greece", "2025-09-02", "2025-09-20"), ("Lisbon, Portugal", "2025-09-21", "2025-12-18"),
+                      ("Lisbon, Portugal", "2026-01-01", "2026-03-03"), ("Madrid, Spain", "2026-03-03", "2026-03-07"),
                       ("Rome, Italy", "2026-03-06", "2026-03-09"), ("Lisbon, Portugal", "2026-03-09", "2026-05-10"),
                       ("Tokyo, Japan", "2026-05-10", "2026-05-25"), ("Lisbon, Portugal", "2026-05-25", "2026-07-01"),
                       ("Paris, France", "2026-07-01", "2026-07-06"), ("Lisbon, Portugal", "2026-07-06", "2026-11-13"),

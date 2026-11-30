@@ -2,12 +2,6 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.1.9] - 2026-11-30
-
-### Changed
-
-- **Larger fonts on the National Country and Base pages:** the Location card's labels and explanation are 16 px (they were 13), its fields 18, its button 16, the card titles 20 and the small heading above the country 14. Tests: `tests/test_fixes_219.py`.
-
 ## [2.1.8] - 2026-11-30
 
 ### Added
@@ -17,6 +11,8 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **One calendar on the dashboard.** A MANUAL year shows the Nomad Life calendar, an AUTO year the connected Google calendar; the two tabs are gone. The Google one is drawn from the year's movements under the titles of their events ("Rome, Italy"), so every day matches Days per Country: events that are no stay (a dentist, an unticked one, an invitation you did not accept) do not show, and a movement kept without its event reads "not in Google Calendar". It also shows when Google does not answer, and **Refresh Calendar** and the link to Google Calendar sit next to its title. A MANUAL year never reads Google. Delegates and the public calendar link keep the Nomad Life calendar. The colors are chosen in the legend of the calendar shown; `?cal=` in old links is ignored. Tests: `tests/test_one_calendar.py`.
+- **Larger fonts on the National Country and Base pages:** the Location card's labels and explanation are 16 px (they were 13), its fields 18, its button 16, the card titles 20 and the small heading above the country 14.
 - The Base card is titled **Base (for Nomad Life)**.
 
 ### Removed
@@ -35,6 +31,19 @@ Bug hunt over the National Country before its release (8). Tests: `tests/test_fi
 - The goal's triangle touched the text above the bar.
 - In browsers without CSS subgrid the numbers of the four cards were no longer on one line.
 - Settings, under Delegates, did not say that delegates see the National Country and its goals.
+
+Bug hunt over the calendar integration and its one calendar (10). Tests: `tests/test_one_calendar.py`.
+
+- A movement deleted with its event while Google was being read came back: the read counted as made when it ended, after the delete, and still held the event. It counts as made when it began.
+- Connecting Google again, or choosing another calendar, while a read of the old connection failed put the AUTO years back to MANUAL and could mark the new connection as broken.
+- When Google took the events permission back, it stayed recorded as granted, so nothing offered to allow it again.
+- When a calendar was lost, only the open year said that it was back to MANUAL: the account's other AUTO years changed without a word. They are named too.
+- Connecting with the events permission unticked said that all was well. It says what is missing, and Settings shows **Allow events** (it was in the Google Calendar tab, gone now).
+- With only that permission missing, the AUTO switch asked to connect Google Calendar, which already was.
+- Google asking to slow down (a rate limit) while deleting an event counted as a permission taken back, and the permission was dropped.
+- "Google Calendar did not answer" stayed under the year after a Refresh Calendar that worked.
+- A long event title without spaces made a phone's page more than 1300 px wide. It wraps.
+- Settings, the docs and the privacy policy said that Nomad Life never changes the calendar and stores nothing of its events: a delete you confirm can delete the event (2.1.1), and an AUTO year keeps each stay's place and dates as movements.
 
 ## [2.1.7] - 2026-11-09
 

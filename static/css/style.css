@@ -627,42 +627,31 @@ button.fold-gear:hover { background: var(--surface-2); }
 .fold-copy[data-tip]::after { display: none; left: auto; right: 0; transform: none; transition: none; }
 @media (hover: hover) { .fold-copy[data-tip]:hover::after { display: block; opacity: 1; transform: none; } }
 .fold-copy[data-tip]:focus-visible::after { display: block; opacity: 1; transform: none; }
-/* With a Google Calendar connected: the Nomad Life and Google Calendar tabs in the middle of the
-   head. The summary and the overlay share this grid, each with invisible copies of what the
-   other shows, so the real tabs (overlay) land on their copy (summary): the outer columns
-   share the free space equally, which centres the middle one in both. */
-.fold-head-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px 12px; }
-.fold-head-grid > :first-child { grid-column: 1; grid-row: 1; justify-self: start; min-width: 0; }
-.fold-head-grid > .cal-tabs { grid-column: 2; grid-row: 1; }
-.fold-head-grid > .fold-sub { grid-column: 3; grid-row: 1; justify-self: end; margin: 0; padding-right: 30px; text-align: right; }
-.fold-summary.fold-head-grid::after { grid-column: 3; grid-row: 1; justify-self: end; }
-.fold-tools.fold-head-grid { right: 21px; }
-.fold-head-grid .fold-gear-space { display: inline-block; vertical-align: middle; margin-left: -3px; }  /* the h2's gap is 9px, the gear's 6px */
-.fold-start { display: inline-flex; align-items: center; gap: 6px; }
-.fold-ghost-text, .cal-tabs-ghost { visibility: hidden; }
-.cal-tabs { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-.fold-tools .cal-tabs { pointer-events: auto; }  /* a click in its padding or gap must not fold the card */
-.cal-tab { position: relative; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; padding: 4px 12px; border-radius: 5px; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
-.cal-tab:hover { text-decoration: none; background: var(--surface-2); color: var(--text); }
-.cal-tab[aria-current="page"] { background: var(--primary); color: var(--primary-text); }
-.cal-tab:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-/* The tooltip exists only while shown (an invisible one still widened phone pages: a calendar
-   is often named after a long address), wraps, and starts at its tab's outer edge. */
-.cal-tab[data-tip]::after, .cal-icon[data-tip]::after {
+/* An AUTO year's calendar: Refresh Calendar and open in Google Calendar, after the gear. Their
+   tooltips exist only while shown (an invisible one still widened phone pages: a calendar is
+   often named after a long address), wrap, and on phones start at the card's edge. */
+.cal-tools { display: inline-flex; gap: 6px; pointer-events: auto; }
+.cal-tools-space { width: 62px; }  /* both icons and their gap */
+.cal-icon[data-tip]::after {
   content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 0; z-index: 30;
   display: none; width: max-content; max-width: min(300px, calc(100vw - 48px)); padding: 5px 9px;
   border-radius: 6px; white-space: normal; overflow-wrap: anywhere; text-align: left;
   background: var(--primary); color: var(--primary-text); font-size: 12px; font-weight: 600;
   line-height: 1.3; box-shadow: var(--shadow); pointer-events: none;
 }
-.cal-tab[data-cal-tab="google"]::after, .cal-icon[data-tip]::after { left: auto; right: 0; }
-@media (hover: hover) { .cal-tab[data-tip]:hover::after, .cal-icon[data-tip]:hover::after { display: block; } }
-.cal-tab[data-tip]:focus-visible::after, .cal-icon[data-tip]:focus-visible::after { display: block; }
-/* Refresh Calendar: next to the Google Calendar tab, reads the calendar from Google again. */
-/* The Google tab's icons (Refresh Calendar, open in Google Calendar) show only while it is the
-   tab shown; the summary's copy follows the same class, so the tabs stay centred. */
-.cal-icon { position: relative; flex: none; display: none; place-items: center; width: 28px; height: 28px; align-self: center; border-radius: 5px; color: var(--muted); }
-.cal-on-google .cal-icon { display: inline-grid; }
+@media (hover: hover) { .cal-icon[data-tip]:hover::after { display: block; } }
+.cal-icon[data-tip]:focus-visible::after { display: block; }
+@media (max-width: 720px) {
+  .cal-tools .cal-icon { position: static; }
+  .cal-icon[data-tip]::after { max-width: min(300px, calc(100vw - 80px)); }
+}
+/* Phones: the two icons go under the title, left of the line already there. */
+@media (max-width: 420px) {
+  .cal-tools { position: absolute; top: 40px; left: -6px; gap: 0; }
+  .cal-tools-space { display: none; }
+  .cal-tools-space + .muted { min-height: 28px; display: inline-flex; align-items: center; }
+}
+.cal-icon { position: relative; flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; align-self: center; border-radius: 50%; color: var(--muted); }
 .cal-icon::before {
   content: ""; width: 16px; height: 16px; background-color: currentColor;
   -webkit-mask: var(--cal-icon) center / contain no-repeat; mask: var(--cal-icon) center / contain no-repeat;
@@ -675,31 +664,15 @@ a.cal-icon:hover { text-decoration: none; background: var(--surface-2); color: v
 @keyframes cal-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .cal-refresh.is-spinning::before { animation: none; opacity: 0.5; } }
 @media (forced-colors: active) { .cal-icon::before { forced-color-adjust: none; background-color: LinkText; } }
-@media (forced-colors: active) { .cal-tab[aria-current="page"] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
-.cal-source { margin: 0 0 12px; }
 .cal-notice { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); }
 .cal-notice p { margin: 0 0 10px; }
-.cal-panel[aria-busy="true"] { min-height: 60px; }
-/* Small phones: the tabs and the Google icons fit inside the card. */
-@media (max-width: 360px) {
-  .cal-tab { padding: 4px 8px; }
-  .cal-icon { width: 24px; height: 24px; }
-  .cal-tabs { gap: 2px; }
-}
-/* Narrow screens: the title and the chevron, then the tabs centred, then the line under them
-   (from 820px down: below that the three columns no longer hold the title on one line). */
-.fold-head-grid > h2, .fold-start { white-space: nowrap; }
-@media (max-width: 820px) {
-  .fold-head-grid { grid-template-columns: minmax(0, 1fr) auto; }
-  .fold-head-grid > .cal-tabs { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
-  .fold-head-grid > .fold-sub { grid-column: 1 / -1; grid-row: 3; justify-self: start; padding-right: 0; text-align: left; }
-  .fold-summary.fold-head-grid::after { grid-column: 2; grid-row: 1; }
-}
-
 /* Dashboard calendar: the year's months, each day in the color of the country it counts for
    (--cal-* tokens, set in the three theme blocks). Four months a row, fewer on narrow screens. */
 .cal-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 16px; padding: 0; list-style: none; }
-.cal-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.cal-legend li { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.cal-legend li > span[dir] { min-width: 0; overflow-wrap: anywhere; }  /* a long title wraps instead of widening the page */
+.cal-legend li > .muted { flex: none; }
+.cal-legend .cal-swatch { flex: none; }
 .cal-swatch { width: 14px; height: 14px; border-radius: 4px; flex: none; }
 /* The Nomad Life legend's color picker: the square opens a menu of the palette on hover or
    focus (a plain form: without JavaScript a click posts the color). */
@@ -1137,7 +1110,6 @@ a.cal-icon:hover { text-decoration: none; background: var(--surface-2); color: v
   .cta { padding: 22px; }
   .card { padding: 16px; }
   .fold-tools { top: 17px; left: 17px; }  /* the card's padding plus its border */
-  .fold-tools.fold-head-grid { right: 17px; }
   .table-wrap { margin: 0 -16px; }
   .table th, .table td { padding: 10px; }
   .table th:first-child, .table td:first-child { padding-left: 16px; }
@@ -1269,6 +1241,7 @@ a.cal-icon:hover { text-decoration: none; background: var(--surface-2); color: v
 .cal-chosen-action { margin: 0 0 0 auto; }
 .cal-chosen + .muted { margin: 8px 0 0; }
 .cal-broken { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--warning-bg); color: var(--text); }
+.muted + .cal-broken { margin-top: 12px; }
 .cal-link-actions { flex-wrap: wrap; margin-top: 14px; }
 .cal-link-actions form { margin: 0; }
 .icon-connect { --btn-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4.5' width='18' height='16.5' rx='2.5'/><path d='M3 9.5h18M8 2.5v4M16 2.5v4M12 12.5v6M9 15.5h6'/></svg>"); }

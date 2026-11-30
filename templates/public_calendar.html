@@ -59,7 +59,7 @@
     </div>
     <section class="card cal-card public-cal" aria-label="{% if year %}Calendar {{ year }}{% else %}Calendar{% endif %}">
       {% if cal %}
-      {% with cal=cal, empty_label="Not logged", picker=false, keyed=false %}{% include "_calendar_grid.html" %}{% endwith %}
+      {% with cal=cal, picker=false %}{% include "_calendar_grid.html" %}{% endwith %}
       {% else %}
       <p class="empty">No calendar yet.</p>
       {% endif %}

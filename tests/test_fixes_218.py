@@ -1,6 +1,8 @@
-"""Found in a bug hunt over the National Country (2.1.8), before its release."""
+"""2.1.8: a bug hunt over the National Country, and the larger fonts of its page and the Base's.
+The calendar's fixes of 2.1.8 are in tests/test_one_calendar.py."""
 import os
 
+from tests.helpers import AppTestCase
 from tests.test_delegates import DelegateCase
 from tests.test_national_country import NationalCase
 
@@ -91,3 +93,22 @@ class CardFixTests(NationalCase):
 class DisclosureTests(DelegateCase):
     def test_settings_say_delegates_see_it(self):
         self.assertIn("your National Country with its Days Goals", self.text(self.client.get("/settings")))
+
+
+class PlacePageFontTests(AppTestCase):
+    def test_both_pages_use_the_larger_text(self):
+        self.signup()
+        self.new_year(2027, "Sofia", "Bulgaria")
+        for page in ("national", "base"):
+            html = self.client.get(f"/year/2027/{page}").get_data(as_text=True)
+            for text in ('<div class="narrow place-page">', '<p class="eyebrow place-eyebrow">',
+                         '<section class="card place-card">'):
+                self.assertEqual(html.count(text), 1, (page, text))
+
+    def test_the_sizes(self):
+        with open(os.path.join(ROOT, "static", "css", "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        for rule in (".place-eyebrow { font-size: 14px; }", ".place-page .card h2 { font-size: 20px; }",
+                     ".place-card label, .place-card .small { font-size: 16px; }",
+                     ".place-card input { font-size: 18px; }", ".place-card .btn { font-size: 16px; }"):
+            self.assertIn(rule, css)

@@ -55,7 +55,7 @@ from countries_geo import COUNTRY_POINTS
 import mailer
 from mailer import LOGO_CID, send_email
 
-APP_VERSION = "2.1.9"
+APP_VERSION = "2.1.8"
 # "Contact Us" in the footer of every page, the landing page included (static/404.html, a
 # standalone file, repeats the address).
 CONTACT_EMAIL = "info@nomadlife.pro"
@@ -3064,11 +3064,10 @@ GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_CALENDAR_LIST_URL = "https://www.googleapis.com/calendar/v3/users/me/calendarList"
-# Only the list of calendars for now: what the chosen calendar is used for asks for its own
-# permission when it ships (include_granted_scopes keeps this one).
+# The list of calendars, to choose one.
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
-# The chosen calendar's events, read only, for the Google tab of the dashboard calendar. Not
-# needed to connect: without it the tab asks to connect again.
+# The chosen calendar's events, read only, for the years in AUTO. Not
+# needed to connect: without it Settings asks for it (Allow events).
 GOOGLE_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
 # Deleting a movement's event in Google Calendar (2.1.1): asked only the first time a delete
 # needs it, never at connect (google_consent with want "write").
@@ -3277,6 +3276,8 @@ def google_delete_event(link, calendar_id, m, year):
         status = g.get("google_status")
         if status in (404, 410):
             return "gone"  # deleted in Google Calendar meanwhile
+        if status == 403 and g.get("google_reason") in GOOGLE_RATE_REASONS:
+            return "error"  # "slow down": the permission is still there
         return "scope" if status in (401, 403) else "error"
 
     item = google_api("GET", f"{url}?{urlencode({'fields': 'id,summary,status,start,end'})}",
@@ -3331,15 +3332,9 @@ def google_calendar_web_url(link, year):
     return f"https://calendar.google.com/calendar/r/year/{year}/1/1?{urlencode(params)}"
 
 
-def calendar_choice():
-    """The calendar tab a dashboard link asks for (?cal=local or ?cal=google), else None."""
-    cal = request.args.get("cal")
-    return cal if cal in ("local", "google") else None
-
-
-def calendar_tabs_on(link):
-    """The dashboard calendar shows the Nomad Life and Google Calendar tabs: the server has
-    the Google client, and the account's connection works and has a calendar chosen."""
+def calendar_ready(link):
+    """The Google connection is usable: the server has the Google client, and the account's
+    connection works and has a calendar chosen."""
     return bool(google_calendar_on() and link and not link["broken"] and link["calendar_id"])
 
 
@@ -3373,7 +3368,7 @@ def _invite_answer(item):
 
 def google_events(access_token, calendar_id, year):
     """The chosen calendar's events of the year: ({"stays": [{id, title, start_date, end_date}],
-    "truncated": bool}), the dates real (google_year_calendar clips them to the year), or None
+    "truncated": bool}), the dates real (sync_events() clips them to the year), or None
     when Google did not answer (g.google_status says why). The window reaches a day past each
     end of the year, so no time zone loses its first or last day. truncated: more events than
     GOOGLE_EVENTS_PAGES pages, the rest left out."""
@@ -3403,8 +3398,7 @@ def google_events(access_token, calendar_id, year):
             if start > last or end < first:
                 continue  # outside the year
             title = clean_name(item["summary"]) if isinstance(item.get("summary"), str) else ""
-            # The real dates: which event a shared day goes to depends on when each one
-            # started, also before the year (google_year_calendar clips them to the year).
+            # The real dates: sync_events() clips them to the year.
             gid = item.get("id")
             stays.append({"id": len(stays) + 1, "title": title[:GOOGLE_NAME_MAX] or "(No title)",
                           "start_date": start.isoformat(), "end_date": end.isoformat(),
@@ -3427,107 +3421,11 @@ def google_events(access_token, calendar_id, year):
     return {"stays": stays, "truncated": truncated}
 
 
-def google_year_calendar(year, stays, palette=None, places=None, chosen=None, base=""):
-    """The Google tab of the dashboard calendar, in the shape of year_calendar(): each day in
-    the color of the event it belongs to (the same rule as stays: a shared day goes to the
-    event that started later, then the shorter one), one color per title. palette
-    (calendar_palette()): an event named after a country (Thailand, TH) or a city of the
-    year's movements (Bangkok) takes that country's Nomad Life color; others take colors no
-    country of the year uses. places (calendar_places()): the country of each city of the
-    year's movements, for the flag in the tooltip of an event named after that city.
-    chosen (country_colors()): the colors picked in this tab's legend, which drive both tabs.
-    Each legend entry names what its picker saves: the country of an event named after a
-    country or after a city of the stays (so the Nomad Life tab takes the color), else the
-    event's own title (its color shows here only). base: the year's base country, whose event
-    leads the legend as on the Nomad Life tab; then the most days first."""
-    # assign_days() on the year's part of each event, in the order of the real dates (an event
-    # that began in December still started before one that began on January 1).
-    first, last = date(year, 1, 1), date(year, 12, 31)
-    owner = {}
-    for s in stay_order(stays):
-        d = max(parse_date(s["start_date"]), first)
-        end = min(parse_date(s["end_date"]), last)
-        while d <= end:
-            owner[d] = s["id"]
-            d += timedelta(days=1)
-    by_id = {s["id"]: s for s in stays}
-    counts, names = {}, {}
-    for sid in owner.values():
-        key = db.search_fold(by_id[sid]["title"])
-        counts[key] = counts.get(key, 0) + 1
-        names.setdefault(key, by_id[sid]["title"])
-    palette, places, chosen = palette or {}, places or {}, chosen or {}
-    saved = {}
-    for k in counts:
-        title = names[k]
-        country = normalize_country(title)
-        place = event_place(title)
-        if place:
-            saved[k] = place[1]  # Italy, IT, Rome, Italy (the titles AUTO reads)
-        elif COUNTRY_CODES.get(country):
-            saved[k] = country
-        elif fold(title) in places:
-            saved[k] = places[fold(title)]  # Bangkok: Thailand
-        elif fold(country) in palette:
-            saved[k] = country  # a free-text country of the stays (Atlantis)
-        else:
-            saved[k] = clean_place(title)  # Dentist: its own color, in this tab only
-    base_key = fold(normalize_country(base)) if base else None
-    order = sorted(counts, key=lambda k: (fold(saved[k]) != base_key, -counts[k],
-                                          db.sort_fold(names[k])))
-    used = set(palette.values()) | set(chosen.values())
-    spare = [c for c in CALENDAR_PALETTE[1:] if c not in used] or list(CALENDAR_PALETTE[1:])
-    colors, flags, n = {}, {}, 0
-    for k in order:
-        title = names[k]
-        country = normalize_country(title)
-        color = (chosen.get(fold(saved[k])) or palette.get(fold(saved[k]))
-                 or palette.get(fold(country))
-                 or palette.get(fold(title)))
-        if not color:
-            color, n = spare[n % len(spare)], n + 1
-        colors[k] = color
-        # The tooltip's flag, as on the Nomad Life tab: an event named after a country (Italy,
-        # IT), or after a city of the year's stays (Bangkok).
-        flags[k] = (country_flag(title) or country_flag(places.get(fold(title)))
-                    or country_flag(saved[k]))
-    legend = []
-    for k in order:
-        name = saved[k]
-        legend.append({"country": names[k], "days": counts[k], "is_base": False,
-                       "color": colors[k], "key": fold(name),
-                       # What the picker saves (none for a title too long to be a place).
-                       "name": name if name and len(name) <= PLACE_MAX else "",
-                       "label": names[k] if fold(name) == fold(names[k]) or event_place(names[k])
-                       else f"{names[k]} ({name})"})
-    today, months, none = user_today(), [], 0
-    for month in range(1, 13):
-        start = date(year, month, 1)
-        days, d = [], start
-        while d.month == month:
-            sid = owner.get(d)
-            if sid is not None:
-                key = db.search_fold(by_id[sid]["title"])
-                color, where, flag, c_key = colors[key], names[key], flags[key], fold(saved[key])
-            else:
-                color, where, flag, c_key = "cal-none", "no event", "", ""
-                none += 1
-            days.append({"day": d.day, "iso": d.isoformat(), "color": color, "where": where,
-                         "key": c_key,
-                         "title": f"{d:%a} {d.day} {d:%b} {year}: {where}",
-                         "tip": f"{d:%a} {d.day} {d:%b} {year} " + (f"{flag} " if flag else "")
-                                + where,
-                         "today": d == today})
-            d += timedelta(days=1)
-        months.append({"name": f"{start:%B}", "blanks": start.weekday(), "days": days})
-    return {"months": months, "legend": legend, "not_logged": none}
-
-
 # 403 reasons that mean "slow down", not "no access".
 GOOGLE_RATE_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded",
                        "dailyLimitExceeded"}
 
-# The Google tab's events, kept a short while per account, year and calendar: a reload or a
+# The calendar's events, kept a short while per account, year and calendar: a reload or a
 # second click does not wait on Google again, and one person cannot spend the app's Google
 # quota by repeating it. Per process; never written anywhere.
 GOOGLE_EVENTS_CACHE_SECONDS = 60
@@ -3596,7 +3494,7 @@ def recently_failed(key, window=None):
 
 
 def google_year_events(user_id, year, fresh=False, backoff=None):
-    """The chosen Google calendar's events of a year, for the Google tab and the AUTO sync:
+    """The chosen Google calendar's events of a year, for the AUTO sync and its review:
     {"state": "ok" | "scope" | "broken" | "gone" | "error" | "server_off" | "unchosen" |
     "off", "link": ..., "events": {"stays", "truncated"} (state ok), "refresh_failed": bool}.
     The events are read from Google (kept a minute, never stored); fresh: the Refresh
@@ -3635,54 +3533,80 @@ def google_year_events(user_id, year, fresh=False, backoff=None):
         return failed(called=False)  # failed seconds ago: no new call (rate limits, quota)
     token = google_access_token(link["refresh_token"])
     if token is None and g.get("google_error") == "invalid_grant":
-        lose_calendar(user_id, broken_token=link["refresh_token"])
+        lose_calendar(link, "broken")
         return {"state": "broken", "link": link}
+    # When the read began: an event deleted while Google answers may still be in the answer,
+    # and apply_sync() skips a read older than the delete.
+    read_at = time.time()  # wall clock: the same in every server process
     events = google_events(token, link["calendar_id"], year) if token else None
     if events is None:
         status, reason = g.get("google_status", 0), g.get("google_reason", "")
         if token and reason == "insufficientPermissions":
             note_failure(key)  # not asked again at once
-            lose_calendar(user_id)
+            lose_calendar(link, "scope")
             return {"state": "scope", "link": link}  # the events permission was taken back
         if token and (status == 404 or (status == 403 and reason not in GOOGLE_RATE_REASONS)):
             note_failure(key)
-            lose_calendar(user_id)
+            lose_calendar(link, "gone")
             return {"state": "gone", "link": link}  # deleted, or no longer shared with them
         return failed()
-    events["read_at"] = time.time()  # wall clock: the same in every server process
+    events["read_at"] = read_at
     remember_events(key, events)
     return {"state": "ok", "link": link, "events": events}
 
 
-def lose_calendar(user_id, broken_token=None):
-    """Google says the chosen calendar can no longer be read (the access removed: broken_token
-    is then marked broken; the calendar deleted or unshared; the events permission taken
-    back): every AUTO year of the account goes back to MANUAL at once (end_auto_years()),
-    also those not open now. Skipped when the database is busy: auto_sync() falls back on
-    the next view of each year."""
+def lose_calendar(link, state):
+    """Google says the connection (as read before asking) can no longer be used: "broken" (the
+    access removed: marked so), "scope" (the events permission taken back: no longer counted as
+    granted, so Settings offers Allow events) or "gone" (the calendar deleted or unshared). The
+    AUTO years that follow it go back to MANUAL at once, also those not open now. Only while
+    the connection is still that one: connected again, or another calendar chosen, while Google
+    answered, its years are not touched. Skipped when the database is busy: auto_sync() falls
+    back on the next view of each year."""
+    uid = link["user_id"]
     try:
         with db.transaction() as conn:
-            if broken_token is not None:
-                conn.execute("UPDATE calendar_links SET broken = 1 WHERE user_id = ? AND "
-                             "refresh_token = ?", (user_id, broken_token))
-            end_auto_years(conn, user_id)
+            now = conn.execute("SELECT * FROM calendar_links WHERE user_id = ? AND "
+                               "refresh_token = ?", (uid, link["refresh_token"])).fetchone()
+            if now is None:
+                return
+            if state == "broken":
+                conn.execute("UPDATE calendar_links SET broken = 1 WHERE user_id = ?", (uid,))
+            elif state == "scope":
+                kept = " ".join(s for s in now["scopes"].split() if s != GOOGLE_EVENTS_SCOPE)
+                conn.execute("UPDATE calendar_links SET scopes = ? WHERE user_id = ?", (kept, uid))
+            elif now["calendar_id"] != link["calendar_id"]:
+                return
+            g.manual_years = end_auto_years(conn, uid)  # said by auto_sync()
     except sqlite3.OperationalError as exc:
         if "locked" not in str(exc) and "busy" not in str(exc):
             raise
         current_app.logger.warning("Skipped while the database was busy: %s", exc)
 
 
-def google_calendar_view(user_id, year, fresh=False, palette=None, places=None, chosen=None,
-                         base="", read=None):
-    """What the Google tab shows for a year: google_year_events() (or read, when the caller
-    already has it) with "calendar" and "truncated" added when the events could be read."""
-    view = dict(read or google_year_events(user_id, year, fresh))
-    events = view.pop("events", None)
-    if view["state"] == "ok":
-        view["truncated"] = events["truncated"]
-        view["calendar"] = google_year_calendar(year, events["stays"], palette, places, chosen,
-                                                base)
-    return view
+NOT_IN_GOOGLE = "not in Google Calendar"
+
+
+def auto_titles(movements, read):
+    """{movement id: title} for an AUTO year's calendar (year_calendar()): each movement under
+    the title of its Google event, or under its place when the event is not in this read (no
+    answer, a busy sync, a calendar too long to read whole). One that counts but is not in
+    Google (kept for its receipts, or left unticked in the review) says so. The calendar is
+    drawn from the movements, so events that are none (a dentist, an unticked one, an
+    invitation not accepted) never show and the days always match the counts."""
+    stays = read["events"]["stays"] if read and read["state"] == "ok" else []
+    events = {s["gid"]: s["title"] for s in stays if s.get("gid")}
+    titles = {}
+    for m in movements:
+        country = normalize_country(m["country"])
+        title = events.get(m["google_event_id"]) or ""
+        place = event_place(title)
+        if not m["google_event_id"] or m["sync_missing"]:
+            title = f"{country} ({NOT_IN_GOOGLE})"
+        elif not place or fold(place[1]) != fold(country):  # changed in Google, not synced yet
+            title = f"{m['city']}, {country}" if m["city"] and m["city_from_event"] else country
+        titles[m["id"]] = title
+    return titles
 
 
 # ---------- AUTO movements: the year's movements synced from Google Calendar (2.0.0) ----------
@@ -4124,8 +4048,15 @@ def sync_summary(done):
 def year_auto(year_row, link):
     """The year runs in AUTO: chosen so, and the Google connection can read its calendar.
     Otherwise it works as MANUAL (a broken connection never deletes anything)."""
-    return (year_row["sync_mode"] == "auto" and calendar_tabs_on(link)
+    return (year_row["sync_mode"] == "auto" and calendar_ready(link)
             and calendar_events_ok(link) and year_row["sync_calendar"] == link["calendar_id"])
+
+
+def auto_needs(link):
+    """What is missing to turn AUTO on (calendar_ready() and calendar_events_ok())."""
+    if calendar_ready(link):
+        return "Allow Nomad Life to see your Google Calendar events in Settings to turn on AUTO."
+    return "Connect Google Calendar and choose a calendar in Settings to turn on AUTO."
 
 
 def sync_status(year_row, link, read=None):
@@ -4133,16 +4064,18 @@ def sync_status(year_row, link, read=None):
     (a working Google connection with a chosen calendar), "name": the calendar's name,
     "problem": why Google did not answer}. A year that lost its calendar is put back to
     MANUAL by auto_sync, which says so."""
-    can = bool(calendar_tabs_on(link) and calendar_events_ok(link))
+    ready = calendar_ready(link)
+    can = bool(ready and calendar_events_ok(link))
     auto = year_auto(year_row, link)
-    problem = ""
+    problem, down = "", False
     if auto and read is not None and (read["state"] != "ok" or read.get("refresh_failed")):
         problem = "Google Calendar did not answer, so the movements were not synced just now."
+        down = True
     elif auto and g.get("sync_left_out"):
         n = g.sync_left_out
         problem = (f"{plural(n, 'event')} of your Google calendar {'is' if n == 1 else 'are'} "
                    f"left out: a year holds at most {MOVEMENTS_MAX:,} movements.")
-    return {"auto": auto, "can": can, "problem": problem,
+    return {"auto": auto, "can": can, "problem": problem, "down": down, "needs_events": ready and not can,
             "name": (link or {}).get("calendar_name") or "", "synced_at": year_row["synced_at"]}
 
 
@@ -4160,8 +4093,8 @@ def sync_lost_reason(state, link=None):
         "broken": "Google no longer lets Nomad Life see your calendars (connect again in "
                   "Settings)",
         "unchosen": "no Google calendar is chosen (choose one in Settings)",
-        "scope": "Google no longer lets Nomad Life see your events (allow them again in the "
-                 "Google Calendar tab)",
+        "scope": "Google no longer lets Nomad Life see your events (allow them again in "
+                 "Settings)",
         "gone": f"the Google calendar \u201c{name}\u201d is no longer available, deleted or no "
                 "longer shared (choose another one in Settings)",
         "changed": "another Google calendar was chosen since it was turned on",
@@ -4317,7 +4250,7 @@ def end_google_link(user_id, email):
 
 
 def auto_sync(year_row, fresh=False):
-    """AUTO's own sync, when an AUTO year's dashboard (or its Google tab) is shown: every
+    """AUTO's own sync, when an AUTO year's dashboard is shown or refreshed: every
     change applied. Returns (google_year_events() answer or None, message, category).
     A year that can no longer follow the calendar it was turned AUTO with (disconnected,
     another calendar chosen, the calendar deleted, the permission taken back) goes back to
@@ -4341,17 +4274,23 @@ def auto_sync(year_row, fresh=False):
             except (SyncChanged, sqlite3.OperationalError):
                 return read, "", ""  # busy or changed meanwhile: the next view syncs
             # Events past MOVEMENTS_MAX: a note under the year (sync_status), not a message
-            # at every view (nor a reload of the page from the Google tab).
+            # at every view (nor a reload of the page by Refresh Calendar).
             g.sync_left_out = done["left_out"]
             return read, sync_summary(dict(done, left_out=0)), "info"
+        now = calendar_link(year_row["user_id"])
+        if now and any(now[k] != link[k] for k in ("refresh_token", "calendar_id")):
+            return read, "", ""  # connected again meanwhile: the next view asks that one
     # (Already MANUAL when lose_calendar() just ended every AUTO year: still say why.)
     if db.try_execute("UPDATE years SET sync_mode = 'manual' WHERE id = ? AND "
                       "sync_mode = 'auto'", (year_row["id"],)) is None:
         return read, "", ""  # busy: the next view tries again
     state = read["state"] if read else link_state(link)
     reason = sync_lost_reason("changed" if state == "ok" else state, link)
+    # The account's other AUTO years, put back with it: they would change without a word.
+    others = ", ".join(str(y) for y in g.get("manual_years", ()) if y != year_row["year"])
     return read, (f"{year_row['year']} is back to MANUAL: {reason}. Its movements are kept; "
-                  "turn AUTO on again to review the changes."), "error"
+                  "turn AUTO on again to review the changes."
+                  + (f" Also back to MANUAL: {others}." if others else "")), "error"
 
 
 def revoke_after_answer(refresh_token, account):
@@ -4619,42 +4558,19 @@ def year_colors(stats, chosen):
     return colors
 
 
-def calendar_places(movements):
-    """{fold(city): country} for each city of the year's movements. A city of two countries
-    (Santiago) names neither, whatever the movements' order."""
-    cities = {}
-    for m in movements:
-        city = fold(m["city"] or "")
-        if city:
-            country = normalize_country(m["country"])
-            cities.setdefault(city, {}).setdefault(fold(country), country)
-    return {city: next(iter(found.values())) for city, found in cities.items() if len(found) == 1}
-
-
-def calendar_palette(movements, colors):
-    """The Nomad Life colors the Google tab matches its events with: each country's key, and
-    each city of the year's movements under its country's color."""
-    palette = dict(colors)
-    for city, country in calendar_places(movements).items():
-        if city not in palette:
-            color = colors.get(fold(country))
-            if color:
-                palette[city] = color
-    return palette
-
-
 PUBLIC_OTHER_PLACE = "Other place"
 COUNTRY_SET = frozenset(COUNTRIES)
 
 
-def year_calendar(year_row, movements, stats, chosen=None, public=False):
+def year_calendar(year_row, movements, stats, chosen=None, public=False, titles=None):
     """The dashboard calendar: the year's 12 months (Monday first), each day with the color of
     the country it counts for, from compute_stats (day_owner), so it never disagrees with
     "Days per country". A day without a stay counts nowhere and is grey ("not logged"). The
     legend lists the base country first, then the others as the Days per country rows (most
-    days first), like the Google tab's legend. public: the public calendar link's page, where a
-    country typed as free text that is not a known country (it can hold anything, a city or a
-    person's name) shows as PUBLIC_OTHER_PLACE."""
+    days first). public: the public calendar link's page, where a country typed as free text
+    that is not a known country (it can hold anything, a city or a person's name) shows as
+    PUBLIC_OTHER_PLACE. titles (auto_titles()): an AUTO year's calendar, the same days and
+    colors under the titles of their Google events; one legend entry per title and country."""
     others = {}
 
     def shown(name):
@@ -4667,26 +4583,39 @@ def year_calendar(year_row, movements, stats, chosen=None, public=False):
         return others[name]
 
     y = year_row["year"]
-    by_id = {m["id"]: m for m in movements}
-    colors, legend = year_colors(stats, chosen or {}), []
+    colors, rows = year_colors(stats, chosen or {}), {}
+    names = {}
     for r in sorted(stats["rows"], key=lambda r: not r["is_base"]):  # stable: days order kept
-        key = fold(r["country"])
-        if r["days"]:
-            legend.append({"country": shown(r["country"]), "days": r["days"], "is_base": r["is_base"],
-                           "color": colors[key], "key": key})
-    names = {fold(r["country"]): shown(r["country"]) for r in stats["rows"]}
+        names[fold(r["country"])] = r["country"]
+        rows[fold(r["country"])] = r
+    labels = {key: shown(name) for key, name in names.items()}
+    cells = {}  # {movement id: (country key, label)}
+    for m in movements:
+        key = fold(normalize_country(m["country"]))
+        # (a stay whose days all go to others may be of a country without a row)
+        cells[m["id"]] = (key, labels.get(key, "") if titles is None else titles[m["id"]])
     today, owner = user_today(), stats["day_owner"]
-    months, none = [], 0
+    months, none, entries = [], 0, OrderedDict()
+    if titles is None:
+        for key, r in rows.items():
+            if r["days"]:
+                entries[key] = {"country": labels[key], "days": r["days"],
+                                "is_base": r["is_base"], "color": colors[key], "key": key}
     for month in range(1, 13):
         start = date(y, month, 1)
         days = []
         d = start
         while d.month == month:
             mid = owner.get(d)
+            flag = ""
             if mid is not None:
-                m = by_id[mid]
-                key = fold(normalize_country(m["country"]))
-                color, where = colors[key], names[key]  # the country: a city is optional
+                key, where = cells[mid]  # the country (a city is optional), or the event's title
+                color, flag = colors[key], country_flag(where if titles is None else names[key])
+                if titles is not None:
+                    entry = entries.setdefault((key, db.search_fold(where)), {
+                        "country": where, "days": 0, "is_base": rows[key]["is_base"],
+                        "color": color, "key": key, "name": names[key]})
+                    entry["days"] += 1
             else:
                 key, color, where = "", "cal-none", "not logged"
                 none += 1
@@ -4696,12 +4625,13 @@ def year_calendar(year_row, movements, stats, chosen=None, public=False):
                          "title": f"{d:%a} {d.day} {d:%b} {y}: {where}",
                          # the CSS tooltip: the country with its flag (none for "not logged")
                          "key": key,  # data-c: the picker recolors the country's days in place
-                         "tip": f"{d:%a} {d.day} {d:%b} {y} "
-                                + (f"{country_flag(where)} " if mid is not None and country_flag(where) else "")
-                                + where,
+                         "tip": f"{d:%a} {d.day} {d:%b} {y} " + (f"{flag} " if flag else "") + where,
                          "today": d == today})
             d += timedelta(days=1)
         months.append({"name": f"{start:%B}", "blanks": start.weekday(), "days": days})
+    legend = list(entries.values())
+    if titles is not None:
+        legend.sort(key=lambda e: (not e["is_base"], -e["days"], db.sort_fold(e["country"])))
     return {"months": months, "legend": legend, "not_logged": none}
 
 
@@ -5045,9 +4975,6 @@ def dashboard_url(year, page=1, per_page=MOVEMENTS_PER_PAGE, anchor=True):
     return year_url(year, page=page if page > 1 else None,
                    per_page=per_page if explicit else None,
                    sort=order["sort"] if custom else None, dir=order["dir"] if custom else None,
-                   # The calendar tab chosen with a link (no JavaScript) stays for the pager.
-                   cal=calendar_choice() if has_request_context()
-                   and request.endpoint == "dashboard" else None,
                    _anchor="movements" if anchor else None)
 
 
@@ -6528,9 +6455,9 @@ def register_routes(app):
         if synced:
             flash(synced, category)
             year_row = get_year_or_404(year)  # its mode may have changed
-        return render_year(year_row, read=read, fresh=fresh)
+        return render_year(year_row, read=read)
 
-    def render_year(year_row, read=None, fresh=False, share=None):
+    def render_year(year_row, read=None, share=None):
         """A year's dashboard: the owner's own, or, with `share` (get_share_or_404()), the
         read only view of a delegate. The shared view never syncs, never reads Google (that
         would use the owner's token, and the Google calendar holds more than stays) and hides
@@ -6552,24 +6479,15 @@ def register_routes(app):
         overlaps, overlap_total = movement_overlaps(movements, stats["day_owner"])
         overlap_text = (overlap_report(year, overlaps, movements, stats["counted"], overlap_total,
                                        viewer=bool(share)) if overlaps else "")
-        # The Calendar card's Nomad Life and Google Calendar tabs, only with a working
-        # connection; ?cal=google shows the Google view at once (the tabs' links, without
-        # JavaScript).
+        # One calendar: the Nomad Life one in MANUAL, the connected Google calendar's in AUTO
+        # (drawn from the movements, also when Google did not answer).
         link = None if share else calendar_link(owner_id)
-        cal_tabs = calendar_tabs_on(link)
-        cal = calendar_choice() if cal_tabs else None  # a tab's link: the card opens on it
-        chosen = country_colors(owner_id)
-        palette = calendar_palette(movements, year_colors(stats, chosen))
-        google_view = (google_calendar_view(owner_id, year, fresh=fresh,
-                                            palette=palette, places=calendar_places(movements),
-                                            chosen=chosen, base=year_row["base_country"],
-                                            read=read)
-                       if cal == "google" else None)
-        g.calendar_forms = cal_tabs  # CALENDAR_CSP: the Google tab's Connect again
+        cal_auto = not share and year_auto(year_row, link)
+        g.calendar_forms = calendar_ready(link)  # CALENDAR_CSP: a Delete may go on to Google
         if share:
             # The mode as stored: what the owner chose, whatever their connection does now.
             sync = {"auto": year_row["sync_mode"] == "auto", "can": False, "problem": "",
-                    "name": "", "synced_at": year_row["synced_at"]}
+                    "down": False, "needs_events": False, "name": "", "synced_at": year_row["synced_at"]}
         else:
             sync = sync_status(year_row, link, read)
         return render_template("dashboard.html", y=year_row, movements=movements, pager=pager,
@@ -6585,9 +6503,9 @@ def register_routes(app):
                                # size of its table opens it (#movements does, in theme.js).
                                movements_open=session.pop("movements_open", False)
                                or any(k in request.args for k in ("page", "per_page", "sort")),
-                               cal_link=link if cal_tabs else None, google_view=google_view,
+                               cal_auto=cal_auto, cal_link=link,
                                gcal_delete=None if share else google_delete_calendar(year_row, link),
-                               cal_web=google_calendar_web_url(link, year) if cal_tabs else None,
+                               cal_web=google_calendar_web_url(link, year) if cal_auto else None,
                                overlaps=overlaps, overlap_total=overlap_total,
                                overlap_text=overlap_text,
                                # Changes with the overlaps: the triangle blinks again for new ones.
@@ -6599,7 +6517,9 @@ def register_routes(app):
                                per_page_options=PER_PAGE_OPTIONS,
                                years=years, stats=stats,
                                map=map_pins(year_row, movements, stats),
-                               calendar=year_calendar(year_row, movements, stats, chosen),
+                               calendar=year_calendar(
+                                   year_row, movements, stats, country_colors(owner_id),
+                                   titles=auto_titles(movements, read) if cal_auto else None),
                                sync=sync,
                                # stays outside the base (the card's line; the base is logged too)
                                abroad_movements=sum(
@@ -6610,31 +6530,27 @@ def register_routes(app):
     @app.route("/year/<int:year>/calendar/google")
     @login_required
     def calendar_google(year):
-        """The Google tab of the dashboard calendar, as an HTML fragment (theme.js loads it
-        when the tab is opened, ?refresh=1 from Refresh Calendar)."""
+        """An AUTO year's calendar, as an HTML fragment: Refresh Calendar (theme.js) reads
+        Google again (?refresh=1) and puts it in the page. 503 when Google did not answer, so
+        the page keeps the calendar it shows and says so."""
         year_row = get_year_or_404(year)
-        g.calendar_forms = True  # the fragment's Connect again form goes on to Google
-        fresh = request.args.get("refresh") == "1"
-        read, synced, category = auto_sync(year_row, fresh=fresh)
+        read, synced, category = auto_sync(year_row, fresh=request.args.get("refresh") == "1")
         if synced:
             flash(synced, category)  # shown by the page theme.js reloads (X-Nomad-Synced)
+            year_row = get_year_or_404(year)  # its mode may have changed
+        # The AUTO sync changed the movements, or the year is MANUAL (by now, or since the page
+        # was opened): the page reloads to show it, also with a refresh Google did not answer.
+        auto = year_auto(year_row, calendar_link(current_user.id))
+        headers = {"X-Nomad-Synced": "1"} if synced or not auto else {}
+        if not auto or read["state"] != "ok":
+            return "", 503 if auto else 200, headers
         movements = db.query("SELECT * FROM movements WHERE year_id = ? "
                              "ORDER BY start_date, end_date DESC, id", (year_row["id"],))
         stats = compute_stats(year_row, movements)
-        chosen = country_colors(current_user.id)
-        palette = calendar_palette(movements, year_colors(stats, chosen))
-        view = google_calendar_view(current_user.id, year, fresh=fresh, palette=palette,
-                                    places=calendar_places(movements), chosen=chosen,
-                                    base=year_row["base_country"], read=read)
-        html = render_template("_google_calendar.html", y=year_row, view=view)
-        # A refresh Google did not answer, with no earlier read to keep: 503, so the page
-        # keeps the calendar it shows and says the refresh failed.
-        # The AUTO sync changed the movements, or the year went back to MANUAL: the page
-        # reloads to show it (theme.js), also with a refresh Google did not answer.
-        headers = {"X-Nomad-Synced": "1"} if synced else {}
-        if fresh and view["state"] == "error":
-            return html, 503, headers
-        return html, 200, headers
+        cal = year_calendar(year_row, movements, stats, country_colors(current_user.id),
+                            titles=auto_titles(movements, read))
+        return render_template("_auto_calendar.html", y=year_row, calendar=cal,
+                               refresh_failed=read.get("refresh_failed")), 200, headers
 
     @app.route("/year/<int:year>/sync-mode", methods=["POST"])
     @login_required
@@ -6655,9 +6571,8 @@ def register_routes(app):
                       "info")
             return redirect(url_for("dashboard", year=year))
         link = calendar_link(current_user.id)
-        if not (calendar_tabs_on(link) and calendar_events_ok(link)):
-            flash("Connect Google Calendar and choose a calendar in Settings to turn on AUTO.",
-                  "error")
+        if not (calendar_ready(link) and calendar_events_ok(link)):
+            flash(auto_needs(link), "error")
             return redirect(url_for("dashboard", year=year))
         return redirect(url_for("sync_review", year=year), code=303)
 
@@ -6674,9 +6589,8 @@ def register_routes(app):
             flash(f"The year {year} no longer exists.", "error")
             return redirect(url_for("index"))
         link = calendar_link(current_user.id)
-        if not (calendar_tabs_on(link) and calendar_events_ok(link)):
-            flash("Connect Google Calendar and choose a calendar in Settings to turn on AUTO.",
-                  "error")
+        if not (calendar_ready(link) and calendar_events_ok(link)):
+            flash(auto_needs(link), "error")
             return redirect(url_for("dashboard", year=year))
         if year_auto(year_row, link):
             # Back to the review after applying it (the Back button): applying again would
@@ -6878,11 +6792,9 @@ def register_routes(app):
     @app.route("/calendar/colors", methods=["POST"])
     @login_required
     def calendar_color():
-        """The legend's color picker (the Google tab's when Google is connected, else the Nomad
-        Life tab's): the color of a country in every year's calendar, in both tabs, or of a
-        Google event's title (Dentist), shown in the Google tab. color=auto goes back to the
-        automatic one. JSON for
-        theme.js; without JavaScript, back to the dashboard (back) with the calendar open."""
+        """The legend's color picker: the color of a country in every year's calendar. color=auto
+        goes back to the automatic one. JSON for theme.js; without JavaScript, back to the
+        dashboard (back) with the calendar open."""
         country = normalize_country(clean_place(request.form.get("country", "")))
         color = request.form.get("color", "")
         back = safe_next(request.form.get("back", "")) or ""
@@ -7131,7 +7043,7 @@ def register_routes(app):
                 elif want_google:
                     result = google_delete_event(link, google_target, m, m["year"])
                     if result == "broken":
-                        lose_calendar(current_user.id, link["refresh_token"])
+                        lose_calendar(link, "broken")
                         flash("Google Calendar no longer lets Nomad Life in, so nothing was "
                               "deleted. Connect it again in Settings.", "error")
                         return redirect(here)
@@ -7777,6 +7689,7 @@ def register_routes(app):
         g.calendar_forms = calendar_on  # CALENDAR_CSP: Connect goes on to Google
         return render_template("settings.html", row=row, counts=counts, account_storage=storage,
                                calendar_on=calendar_on, calendar=calendar_link(row["id"]),
+                               calendar_events_ok=calendar_events_ok,
                                plan=plan_named(row["plan"]), paying=open_subscription(row["id"]),
                                charging=charging_subscription(row["id"]),
                                totp=totp, activity=activity, devices=max(devices, 1),
@@ -7794,12 +7707,8 @@ def register_routes(app):
         if not google_calendar_on():
             flash("Calendar Integration is not set up on this server.", "error")
             return redirect(url_for("settings"))
-        # Where to come back to: the dashboard's Google tab when its Allow events was pressed
-        # (only a dashboard path of this site), else Settings. The account chooser, so someone
-        # signed in to Google can pick another account.
-        back = safe_next(request.form.get("back", ""))
-        return google_consent(f"{GOOGLE_SCOPE} {GOOGLE_EVENTS_SCOPE}",
-                              back=back if back and back.startswith("/year/") else None)
+        # The account chooser, so someone signed in to Google can pick another account.
+        return google_consent(f"{GOOGLE_SCOPE} {GOOGLE_EVENTS_SCOPE}")
 
     def write_back(pending):
         """Where the permission to delete events comes back to: the movement page or the
@@ -7954,15 +7863,6 @@ def register_routes(app):
         # same grant as the new token: revoking it would take the new one away too.
         if old and account and old["account"] and old["account"] != account:
             revoke_after_answer(old["refresh_token"], old["account"])
-        back = pending.get("back") if isinstance(pending.get("back"), str) else None
-        if keep and back and safe_next(back) and back.startswith("/year/"):
-            # Allow events from the dashboard: straight back to its Google tab.
-            if calendar_events_ok({"scopes": str(tokens.get("scope", ""))}):
-                flash(f"Nomad Life now shows the events of {keep['name']}.", "success")
-            else:  # the events permission was unticked on Google's page
-                flash("Google did not allow Nomad Life to see the events, so they cannot be "
-                      "shown.", "error")
-            return redirect(back)
         if keep:
             flash(f"Google Calendar is connected again. Nomad Life still uses {keep['name']}.",
                   "success")
@@ -7971,6 +7871,10 @@ def register_routes(app):
         else:
             flash("Google Calendar is connected, but this Google account has no calendar you can "
                   "edit.", "info")
+        if not calendar_events_ok({"scopes": str(tokens.get("scope", ""))}):
+            # The events permission was unticked on Google's page.
+            flash("Google did not allow Nomad Life to see your events, so a year cannot be in "
+                  "AUTO. Press Allow events to be asked again.", "error")
         return redirect(url_for("settings"))
 
     @app.route("/account/email/<token>", methods=["GET", "POST"])
