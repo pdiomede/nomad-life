@@ -175,61 +175,8 @@ def restore(*paths, mode=0o700):
 
 
 class ServiceAccountBackupTests(BackupCase):
-    """2.1.9: the app runs as its own account and the backup account (paolo) only reads, through
-    an ACL. Simulated with a folder this account cannot write and read only files."""
-
-    def read_only(self):
-        """The data folder as the backup account sees it: read, never write."""
-        for name in os.listdir(self.data):
-            os.chmod(os.path.join(self.data, name), 0o400)
-        os.chmod(self.data, 0o500)
-        self.addCleanup(restore, self.data)
-
-    def archived_emails(self):
-        with tarfile.open(os.path.join(self.dest, self.archives()[0])) as tar:
-            data = tar.extractfile("nomad.db").read()
-        restored = os.path.join(self.tmp, "restored.db")
-        with open(restored, "wb") as fh:
-            fh.write(data)
-        with contextlib.closing(sqlite3.connect(restored)) as conn:
-            return [r[0] for r in conn.execute("SELECT email FROM users ORDER BY rowid")]
-
-    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
-    def test_live_write_ahead_log_read_without_write_access(self):
-        # The app is running: its latest rows are only in nomad.db-wal, which the backup
-        # account reads through a read only nomad.db-shm.
-        app_conn = sqlite3.connect(self.db)
-        self.addCleanup(app_conn.close)
-        app_conn.execute("PRAGMA journal_mode = WAL")
-        app_conn.execute("PRAGMA wal_autocheckpoint = 0")
-        app_conn.executemany("INSERT INTO users VALUES (?)",
-                             [(f"u{i}@example.com",) for i in range(200)])
-        app_conn.commit()
-        self.assertGreater(os.path.getsize(self.db + "-wal"), 0)
-        self.read_only()
-        code, out = self.run_backup()
-        self.assertEqual(code, 0, out)
-        emails = self.archived_emails()
-        self.assertEqual(len(emails), 201)
-        self.assertEqual(emails[-1], "u199@example.com")
-
-    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
-    def test_stopped_app_read_without_write_access(self):
-        # No nomad.db-wal or -shm (a stopped app on Linux), and the backup account cannot
-        # create the -shm a read only connection needs: read the database as immutable.
-        with contextlib.closing(sqlite3.connect(self.db)) as conn:
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("INSERT INTO users VALUES ('bob@example.com')")
-            conn.commit()
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        for journal in (self.db + "-wal", self.db + "-shm"):
-            if os.path.exists(journal):
-                os.remove(journal)
-        self.read_only()
-        code, out = self.run_backup()
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.archived_emails(), ["ada@example.com", "bob@example.com"])
-        self.assertEqual(sorted(os.listdir(self.data)), [".secret_key", "nomad.db"])
+    """2.1.9: checks, failures and unreadable files. How an account that cannot write the
+    database backs it up (the app account's snapshot) is in test_backup_snapshot.py."""
 
     def test_damaged_copy_writes_no_archive_and_keeps_the_old_ones(self):
         os.makedirs(self.dest)
@@ -265,11 +212,11 @@ class ServiceAccountBackupTests(BackupCase):
         calls = []
         real_open = backup.open_database
 
-        def busy_once(src, how=None):
+        def busy_once(src):
             calls.append(src)
             if len(calls) == 1:
                 raise sqlite3.OperationalError("database is locked")
-            return real_open(src, how)
+            return real_open(src)
 
         with mock.patch.object(backup, "open_database", busy_once), \
                 mock.patch.object(backup, "COPY_PAUSE_SECONDS", 0):

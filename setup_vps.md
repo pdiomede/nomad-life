@@ -165,18 +165,54 @@ Group=nomadlife
 Environment=PYTHONDONTWRITEBYTECODE=1
 ```
 
-Everything else stays (`UMask=0077`, `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths`). `PYTHONDONTWRITEBYTECODE` stops Python trying to write `__pycache__` into the code, which belongs to `paolo`. Then:
+Everything else stays (`UMask=0077`, `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths`). `PYTHONDONTWRITEBYTECODE` stops Python trying to write `__pycache__` into the code, which belongs to `paolo`.
+
+`paolo` now reads the database but must never copy the live file: SQLite's locks for a database in write-ahead log mode live in `nomad.db-shm`, which only an account that can write `data/` may create (Linux deletes it whenever the last connection closes, between two requests), and a copy read without them can mix two states. So the app's account makes the copy, with SQLite's locks, in a small sandboxed unit that cannot see `/home` (no access to `paolo`'s backups, restic password or SSH keys), and `paolo` may start that unit and nothing else. Create `/etc/systemd/system/nomad-life-snapshot.service`:
+
+```ini
+[Unit]
+Description=Nomad Life database snapshot for the backup account
+
+[Service]
+Type=oneshot
+User=nomadlife
+Group=nomadlife
+UMask=0077
+WorkingDirectory=/var/www/nomad-life
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/var/www/nomad-life/.venv/bin/python scripts/backup.py --make-snapshot
+TimeoutStartSec=300
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/www/nomad-life/data
+```
+
+No `[Install]` section and no timer: `scripts/backup.py`, run by `paolo`, starts it and waits for it. Let `paolo` start it without a password, and only it. The line is checked before it is installed, since a broken file in `/etc/sudoers.d` would lock you out of `sudo` (the file name must have no dot, or sudo ignores it):
+
+```bash
+echo 'paolo ALL=(root) NOPASSWD: /usr/bin/systemctl start nomad-life-snapshot.service' > /tmp/nomad-life-snapshot
+sudo visudo -cf /tmp/nomad-life-snapshot && sudo install -m 440 -o root -g root /tmp/nomad-life-snapshot /etc/sudoers.d/nomad-life-snapshot
+rm /tmp/nomad-life-snapshot
+```
+
+Then:
 
 ```bash
 sudo systemctl daemon-reload && sudo systemctl start nomad-life
 .venv/bin/python scripts/backup.py --check     # as paolo: every line "ok", exit 0
-getfacl -p data/nomad.db                       # user:paolo:r-- with no "#effective:---"
+.venv/bin/python scripts/backup.py --dest /home/paolo/backup/nomadlife --keep 14   # "from the app account's snapshot"
+getfacl -p data/nomad.db data/snapshot/nomad.db  # user:paolo:r-- with no "#effective:---"
 ```
+
+Each backup writes `data/snapshot/nomad.db` (one checked copy, replaced whole each time, readable by `paolo` through the ACL, never holding the secret key) and archives it only if it was made during that run. A backup that cannot get one (the unit failed or took over 5 minutes, the sudoers line is missing) says why, writes no archive and removes no older one.
 
 From then on:
 
 - Run the app's commands as its account: `sudo -u nomadlife .venv/bin/flask --app app ...` and `sudo -u nomadlife ./checkFakeUsers.sh` (from `/var/www/nomad-life`). Run as `paolo`, they stop at once with a message saying so, since `paolo` cannot write the database.
-- The nightly `scripts/backup.py` and restic keep running as `paolo` (section 11). `backup.py --with-secret-key` cannot read the key any more, by design: copy it once with `sudo cat /var/www/nomad-life/data/.secret_key` into your password manager.
+- The nightly `scripts/backup.py` and restic keep running as `paolo` (section 11); the backup gets its copy of the database from `nomad-life-snapshot.service`, so the cron line does not change. `backup.py --with-secret-key` cannot read the key any more, by design: copy it once with `sudo cat /var/www/nomad-life/data/.secret_key` into your password manager.
 - Never `chmod` files in `data/` or `uploads/` by hand: on a file with an ACL, `chmod 600` sets the mask to nothing and hides it from `paolo`. Use `sudo -u nomadlife .venv/bin/python fileperms.py data uploads`, which puts the permissions right and keeps the ACL. `git pull` never touches these folders.
 - `journalctl -u nomad-life` needs `sudo` (or membership of the `adm` group), since the app no longer runs as you.
 
@@ -449,7 +485,7 @@ chronyc tracking     # "System time" should be a few milliseconds off at most
 
 The database and the receipts are everything. Back them up every night, keep copies off the server, encrypted, and try a restore once.
 
-The database needs a proper copy; the receipts do not. `scripts/backup.py` writes one small archive per run with the database (not the secret key since 2.1.3: add `--with-secret-key` for a one-off copy that holds it), and keeps the newest `--keep` archives. It reads the paths from `config.env`, is safe while the app runs (SQLite's online backup) and needs nothing beyond the app's own `.venv`. Each copy is checked (`PRAGMA integrity_check`) before it goes in the archive: a damaged copy writes nothing, removes no older archive and exits 1. Run it as `paolo`, who owns the data or, with the dedicated service account (section 6), reads it through the ACL; `--check` writes nothing and says whether `paolo` can read the database and every receipt, and cannot read the secret key:
+The database needs a proper copy; the receipts do not. `scripts/backup.py` writes one small archive per run with the database (not the secret key since 2.1.3: add `--with-secret-key` for a one-off copy that holds it), and keeps the newest `--keep` archives. It reads the paths from `config.env`, is safe while the app runs (SQLite's online backup) and needs nothing beyond the app's own `.venv`. Each copy is checked (`PRAGMA integrity_check`) before it goes in the archive: a damaged copy writes nothing, removes no older archive and exits 1. Run it as `paolo`, who owns the data or, with the dedicated service account (section 6), reads it through the ACL and has the app's account make the copy (`nomad-life-snapshot.service`); `--check` writes nothing and says whether `paolo` can read the database and every receipt, may start that unit, and cannot read the secret key:
 
 ```bash
 sudo install -d -o paolo -g paolo -m 700 /var/backups/nomad-life
@@ -633,7 +669,7 @@ The database is upgraded by the app on start (new columns are added automaticall
 - **2.0.1**: nothing to install.
 - **2.1.0** adds the `delegates` table on start; nothing to install.
 - **2.1.1** adds the `movements.city_from_event` column on start; nothing to install. Deleting a movement's event asks Google for `calendar.events`: add that scope to the OAuth consent screen (google_calendar.md).
-- **2.1.9**: nothing to install for a server that runs the app as `paolo`. To move it to its own account, with `paolo` backing up through an ACL, follow "A dedicated service account" in section 6. After each upgrade there, run `.venv/bin/python scripts/backup.py --check` as `paolo` once the app is back.
+- **2.1.9**: nothing to install for a server that runs the app as `paolo`. To move it to its own account, with `paolo` backing up through an ACL and the snapshot unit `nomad-life-snapshot.service` (with its sudoers line), follow "A dedicated service account" in section 6. After each upgrade there, run `.venv/bin/python scripts/backup.py --check` as `paolo` once the app is back.
 - **2.1.8** adds the `users.national_country`, `years.national_goal` and `calendar_links.gone` columns on start; nothing to install. `country-totals.csv` of the accountant package has a new last column, `is_national`.
 - **2.1.6**: nothing to install.
 - **2.1.5** creates the `public_calendars` table on start; nothing to install.
@@ -695,5 +731,5 @@ The database is upgraded by the app on start (new columns are added automaticall
 - [ ] Uploading a receipt works, and downloading it gives a ZIP
 - [ ] `ufw status` shows only SSH and Nginx Full
 - [ ] The nightly backup runs and a copy leaves the server; a restore was tried once
-- [ ] With the dedicated service account: `scripts/backup.py --check` as `paolo` says ok, and `systemctl show nomad-life -p User -p Group` names `nomadlife` for both
+- [ ] With the dedicated service account: `scripts/backup.py --check` as `paolo` says ok (including "may start nomad-life-snapshot.service"), a backup says "from the app account's snapshot", and `systemctl show nomad-life -p User -p Group` names `nomadlife` for both
 - [ ] Unattended upgrades are on
