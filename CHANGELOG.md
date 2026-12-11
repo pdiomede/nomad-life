@@ -16,6 +16,7 @@ What changed in each version, in short. Upgrade steps are in `setup_vps.md`, sec
 ### Fixed
 
 - Backups made by another account than the app's: no longer broken after each restart, for new receipts or after a rename, and they now work while the app is stopped. An unreadable receipt or session key gives a clear error instead of a crash.
+- Backups by another account than the app's: a copy read while the app was writing is made again instead of being archived, and a damaged database gives a clear message instead of a crash. The restore guide sets the backup account's access again for receipts restored on a new server.
 
 ## [2.1.8] - 2026-11-30
 

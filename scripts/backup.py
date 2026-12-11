@@ -31,8 +31,9 @@ the archive: a copy that fails writes no archive, removes no older one and exits
 
 It may run as another account than the app (setup_vps.md, "Dedicated service account"): one
 that reads the database and the receipts through an ACL and cannot write the data folder. The
-copy then reads the write-ahead log without changing anything, and while the app is stopped
-(no nomad.db-wal) it opens the database as immutable. The secret key stays private to the app's
+copy then reads the write-ahead log without changing anything, and when there is no
+nomad.db-wal (the app stopped, or between requests) it opens the database as immutable and
+starts again if nomad.db changed meanwhile. The secret key stays private to the app's
 account; --with-secret-key then says how to copy it once. --check writes nothing and reports
 whether this account can read everything a backup needs (and warns when it can read a secret
 key it does not own): run it after setting the ACL up and after each deploy.
@@ -85,29 +86,36 @@ def resolve(path):
     return path if os.path.isabs(path) else os.path.join(ROOT, path)
 
 
-def open_database(src):
+def open_database(src, how=None):
     """A connection that reads src without ever changing it, also for an account that cannot
-    write the database or its folder."""
+    write the database or its folder. The way that worked ("ro", "rw" or "immutable") is
+    appended to the list how, when one is given."""
     if not os.path.isfile(src):  # never create an empty database in its place
         raise FileNotFoundError(src)
     uri = pathlib.Path(src).as_uri()
-    ways = [lambda: sqlite3.connect(uri + "?mode=ro", uri=True),
-            # A WAL database while the app is stopped has no nomad.db-shm, which a read only
-            # connection cannot create. A normal one can (and removes it again); it only reads.
-            lambda: sqlite3.connect(src)]
+    ways = [("ro", lambda: sqlite3.connect(uri + "?mode=ro", uri=True)),
+            # A WAL database while no connection is open has no nomad.db-shm, which a read
+            # only connection cannot create. A normal one can (and removes it again); it only
+            # reads.
+            ("rw", lambda: sqlite3.connect(src))]
     if not os.path.exists(src + "-wal"):
         # Neither can an account without write access to the folder. With no write-ahead log
-        # everything is in nomad.db, which nobody writes while the app is stopped: read it as
-        # it is, without locks or journal files.
-        ways.append(lambda: sqlite3.connect(uri + "?mode=ro&immutable=1", uri=True))
+        # everything is in nomad.db: read it as it is, without locks or journal files. The app
+        # may still open a connection and write meanwhile (on Linux the -wal and -shm go away
+        # between requests, not only while the app is stopped): copy_database checks that
+        # nomad.db did not change while it was read.
+        ways.append(("immutable",
+                     lambda: sqlite3.connect(uri + "?mode=ro&immutable=1", uri=True)))
     error = None
-    for way in ways:
+    for name, way in ways:
         conn = None
         try:
             conn = way()
             conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+            if how is not None:
+                how.append(name)
             return conn
-        except sqlite3.OperationalError as exc:
+        except sqlite3.DatabaseError as exc:
             if conn is not None:
                 conn.close()
             error = error or exc
@@ -121,7 +129,9 @@ def copy_database(src, dst):
     Tried again after a pause when SQLite refuses for a moment."""
     for attempt in range(COPY_ATTEMPTS):
         try:
-            source = open_database(src)
+            before = file_state(src)
+            how = []
+            source = open_database(src, how)
             try:
                 target = sqlite3.connect(dst)
                 try:
@@ -129,10 +139,14 @@ def copy_database(src, dst):
                     target.execute("PRAGMA journal_mode = DELETE")
                 finally:
                     target.close()
+                if how == ["immutable"] and (file_state(src) != before
+                                             or os.path.exists(src + "-wal")):
+                    # Read without locks while the app wrote: the copy may mix two states.
+                    raise sqlite3.OperationalError("the database changed while it was read")
             finally:
                 source.close()
             return
-        except sqlite3.OperationalError as exc:
+        except sqlite3.DatabaseError as exc:  # also a damaged nomad.db, never a traceback
             if os.path.exists(dst):
                 os.remove(dst)
             if attempt == COPY_ATTEMPTS - 1:
@@ -143,6 +157,12 @@ def copy_database(src, dst):
                         f"the app's account, or start the app.") from exc
                 raise BackupError(f"cannot read {src}: {exc}") from exc
             time.sleep(COPY_PAUSE_SECONDS * (attempt + 1))
+
+
+def file_state(path):
+    """What changes when anything writes the file."""
+    st = os.stat(path)
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
 def verify_copy(path):

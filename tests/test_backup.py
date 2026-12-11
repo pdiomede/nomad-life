@@ -265,11 +265,11 @@ class ServiceAccountBackupTests(BackupCase):
         calls = []
         real_open = backup.open_database
 
-        def busy_once(src):
+        def busy_once(src, how=None):
             calls.append(src)
             if len(calls) == 1:
                 raise sqlite3.OperationalError("database is locked")
-            return real_open(src)
+            return real_open(src, how)
 
         with mock.patch.object(backup, "open_database", busy_once), \
                 mock.patch.object(backup, "COPY_PAUSE_SECONDS", 0):

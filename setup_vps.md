@@ -522,7 +522,19 @@ Restore when the database is damaged, data was lost or changed by mistake, or on
    chmod 700 /var/www/nomad-life/uploads
    ```
 
-   With the dedicated service account, restore as root (`sudo restic ...`), then `sudo chown -R nomadlife:nomadlife /var/www/nomad-life/uploads` and the `fileperms.py` line of step 5.
+   With the dedicated service account, restore as root and give the receipts back to the app's account. On a new server the folders have no ACL yet (and `paolo`'s uid may differ), so set it again, as in section 6, before the app starts; otherwise new receipts stay hidden from `paolo`'s backups:
+
+   ```bash
+   sudo restic restore latest --target / --include /var/www/nomad-life/uploads
+   cd /var/www/nomad-life
+   sudo chown -R nomadlife:nomadlife uploads && sudo chmod 700 uploads
+   sudo setfacl -R -m u:paolo:rX uploads
+   sudo find uploads -type d -exec setfacl -d -m u::rwX,g::---,o::---,u:paolo:rX {} +
+   sudo -u nomadlife .venv/bin/python fileperms.py data uploads
+   .venv/bin/python scripts/backup.py --check     # as paolo, once the app is back
+   ```
+
+   On a new server `data/` needs the same two `setfacl` lines (and `sudo setfacl -b data/.secret_key`) before step 5's `fileperms.py` line.
 
 7. Check the restored database (it should print `ok`), then start the app:
 
