@@ -11,6 +11,8 @@ from email.utils import formatdate, make_msgid
 
 from flask import current_app
 
+import fileperms
+
 # The HTML emails show the logo from an inline attachment: remote images are often blocked,
 # and APP_BASE_URL may be localhost, which the reader's mail app cannot reach.
 LOGO_CID = "logo@nomadlife"
@@ -83,6 +85,10 @@ def setup_logging(app):
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         # Only the owner reads it: it names the accounts the emails go to (their domains).
         os.close(os.open(path, os.O_CREAT | os.O_APPEND, 0o600))
+        try:
+            fileperms.share_file(path)  # like the database: the backup account may read it
+        except OSError as exc:  # another account's file: still log to it
+            log.warning("Cannot set the permissions of the log file %s: %s", path, exc)
         fh = logging.handlers.RotatingFileHandler(
             path, maxBytes=LOG_FILE_BYTES, backupCount=LOG_FILE_KEEP, encoding="utf-8",
             delay=True)

@@ -26,12 +26,25 @@ temporary name and renamed when complete, so a failed run never leaves a partial
 temporary file left by a run that was killed (no finally block runs then) is removed by a later
 run once it is hours old.
 
+The copy is checked (PRAGMA integrity_check, and it must hold the users table) before it goes in
+the archive: a copy that fails writes no archive, removes no older one and exits 1.
+
+It may run as another account than the app (setup_vps.md, "Dedicated service account"): one
+that reads the database and the receipts through an ACL and cannot write the data folder. The
+copy then reads the write-ahead log without changing anything, and while the app is stopped
+(no nomad.db-wal) it opens the database as immutable. The secret key stays private to the app's
+account; --with-secret-key then says how to copy it once. --check writes nothing and reports
+whether this account can read everything a backup needs (and warns when it can read a secret
+key it does not own): run it after setting the ACL up and after each deploy.
+
 To restore: stop the app, delete nomad.db-wal and nomad.db-shm if they are there (they belong
 to the database being replaced), put nomad.db (and .secret_key, if you kept it) back in the
-database folder and the receipts in UPLOAD_DIR (owned by the app's user, mode 700), start the app. Never copy
-nomad.db by hand while the app runs: recent changes may still be in nomad.db-wal.
+database folder and the receipts in UPLOAD_DIR, owned by the app's account, then run
+`python fileperms.py data uploads` as that account and start the app. Never copy nomad.db by
+hand while the app runs: recent changes may still be in nomad.db-wal.
 """
 import argparse
+import contextlib
 import os
 import pathlib
 import re
@@ -49,6 +62,13 @@ ARCHIVE = re.compile(r"^nomadlife-\d{4}-\d{2}-\d{2}_\d{6}\.tar\.gz$")
 PARTIAL = re.compile(r"^\.nomadlife-[a-z0-9_]{8}\.partial$")
 # Older than this, a partial archive belongs to a run that was killed, not to one still running.
 STALE_SECONDS = 6 * 3600
+# A reader that cannot write nomad.db-shm may meet the app in the middle of a checkpoint.
+COPY_ATTEMPTS = 3
+COPY_PAUSE_SECONDS = 1.0
+
+
+class BackupError(Exception):
+    """A backup that must not be written; the message says why."""
 
 
 def setting(config, key, default):
@@ -65,39 +85,96 @@ def resolve(path):
     return path if os.path.isabs(path) else os.path.join(ROOT, path)
 
 
+def open_database(src):
+    """A connection that reads src without ever changing it, also for an account that cannot
+    write the database or its folder."""
+    if not os.path.isfile(src):  # never create an empty database in its place
+        raise FileNotFoundError(src)
+    uri = pathlib.Path(src).as_uri()
+    ways = [lambda: sqlite3.connect(uri + "?mode=ro", uri=True),
+            # A WAL database while the app is stopped has no nomad.db-shm, which a read only
+            # connection cannot create. A normal one can (and removes it again); it only reads.
+            lambda: sqlite3.connect(src)]
+    if not os.path.exists(src + "-wal"):
+        # Neither can an account without write access to the folder. With no write-ahead log
+        # everything is in nomad.db, which nobody writes while the app is stopped: read it as
+        # it is, without locks or journal files.
+        ways.append(lambda: sqlite3.connect(uri + "?mode=ro&immutable=1", uri=True))
+    error = None
+    for way in ways:
+        conn = None
+        try:
+            conn = way()
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+            return conn
+        except sqlite3.OperationalError as exc:
+            if conn is not None:
+                conn.close()
+            error = error or exc
+    raise error
+
+
 def copy_database(src, dst):
     """A consistent copy of a database that may be in use, including what is still in its
     write-ahead log (nomad.db-wal), without ever changing the original. The copy is one
-    self-contained file (rollback journal); the app turns WAL on again when it starts on it."""
-    source = None
-    try:
-        source = sqlite3.connect(pathlib.Path(src).as_uri() + "?mode=ro", uri=True)
-        source.execute("SELECT 1 FROM sqlite_master LIMIT 1")
-    except sqlite3.OperationalError:
-        if source is not None:
-            source.close()
-        if not os.path.isfile(src):  # never create an empty database in its place
-            raise
-        # A WAL database while the app is stopped has no nomad.db-shm, which a read only
-        # connection cannot create. A normal one can (and removes it again); it only reads.
-        source = sqlite3.connect(src)
-    try:
-        target = sqlite3.connect(dst)
+    self-contained file (rollback journal); the app turns WAL on again when it starts on it.
+    Tried again after a pause when SQLite refuses for a moment."""
+    for attempt in range(COPY_ATTEMPTS):
         try:
-            source.backup(target)
-            target.execute("PRAGMA journal_mode = DELETE")
-        finally:
-            target.close()
-    finally:
-        source.close()
+            source = open_database(src)
+            try:
+                target = sqlite3.connect(dst)
+                try:
+                    source.backup(target)
+                    target.execute("PRAGMA journal_mode = DELETE")
+                finally:
+                    target.close()
+            finally:
+                source.close()
+            return
+        except sqlite3.OperationalError as exc:
+            if os.path.exists(dst):
+                os.remove(dst)
+            if attempt == COPY_ATTEMPTS - 1:
+                if os.path.exists(src + "-wal") and not os.path.exists(src + "-shm"):
+                    raise BackupError(
+                        f"cannot read {src}: its write-ahead log has no {os.path.basename(src)}"
+                        f"-shm, which this account cannot create. Run the backup once as "
+                        f"the app's account, or start the app.") from exc
+                raise BackupError(f"cannot read {src}: {exc}") from exc
+            time.sleep(COPY_PAUSE_SECONDS * (attempt + 1))
+
+
+def verify_copy(path):
+    """Refuse a copy that is damaged or is not a Nomad Life database."""
+    try:
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            result = [row[0] for row in conn.execute("PRAGMA integrity_check")]
+            users = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                                 "AND name = 'users'").fetchone()
+    except sqlite3.DatabaseError as exc:
+        raise BackupError(f"the copy of the database cannot be read: {exc}") from exc
+    if result != ["ok"]:
+        raise BackupError("the copy of the database failed its integrity check: "
+                          + "; ".join(map(str, result[:5])))
+    if users is None:
+        raise BackupError("the copy of the database has no users table: is DATABASE_PATH "
+                          "the Nomad Life database?")
 
 
 def add_receipts(tar, upload_dir):
     """Add every receipt under uploads/, skipping temporary files and files that disappear
     while the backup runs. Size and contents come from the same open file, so a receipt
-    replaced meanwhile is stored whole (old or new version)."""
+    replaced meanwhile is stored whole (old or new version). A file or folder this account
+    cannot read fails the backup: a complete archive that is missing receipts is not one."""
     count = 0
-    for folder, dirs, files in os.walk(upload_dir):
+    unreadable = []
+
+    def refused(exc):
+        if not isinstance(exc, FileNotFoundError):
+            unreadable.append(exc.filename)
+
+    for folder, dirs, files in os.walk(upload_dir, onerror=refused):
         dirs.sort()
         for name in sorted(files):
             if name.endswith(".tmp"):
@@ -108,11 +185,75 @@ def add_receipts(tar, upload_dir):
                 fh = open(path, "rb")
             except FileNotFoundError:
                 continue
+            except PermissionError:
+                unreadable.append(path)
+                continue
             with fh:
                 info = tar.gettarinfo(arcname=arcname, fileobj=fh)
                 tar.addfile(info, fh)
             count += 1
+    if unreadable:
+        raise BackupError(unreadable_message(unreadable))
     return count
+
+
+def unreadable_message(paths):
+    shown = "\n".join(f"  {path}" for path in paths[:10])
+    more = f"\n  and {len(paths) - 10} more" if len(paths) > 10 else ""
+    return (f"this account cannot read {len(paths)} file(s) or folder(s):\n{shown}{more}\n"
+            f"Give it read access with an ACL (setup_vps.md, Dedicated service account), then "
+            f"run `python fileperms.py data uploads` as the app's account.")
+
+
+def check_access(db_path, upload_dir, secret_key):
+    """What this account can read: ([problems], [lines of what is fine]). Writes nothing."""
+    problems, fine = [], []
+    for path in (db_path, db_path + "-wal", db_path + "-shm"):
+        if os.path.exists(path) and not os.access(path, os.R_OK):
+            problems.append(f"cannot read {path}")
+    if not problems:
+        try:
+            with contextlib.closing(open_database(db_path)) as conn:
+                tables = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
+            fine.append(f"database readable ({tables} schema entries)")
+        except (sqlite3.Error, OSError) as exc:
+            problems.append(f"cannot read the database {db_path}: {exc}")
+    unreadable, folders, receipts = [], 0, 0
+    if os.path.isdir(upload_dir):
+        for folder, dirs, files in os.walk(
+                upload_dir, onerror=lambda exc: unreadable.append(exc.filename)):
+            folders += 1
+            for name in dirs:
+                path = os.path.join(folder, name)
+                if not os.access(path, os.R_OK | os.X_OK):
+                    unreadable.append(path)
+            for name in files:
+                if name.endswith(".tmp"):
+                    continue
+                receipts += 1
+                path = os.path.join(folder, name)
+                if not os.access(path, os.R_OK):
+                    unreadable.append(path)
+        unreadable = sorted(set(unreadable))
+        if unreadable:
+            problems.append(unreadable_message(unreadable))
+        else:
+            fine.append(f"{receipts} receipt file(s) in {folders} folder(s) readable")
+    else:
+        problems.append(f"no receipts folder at {upload_dir}")
+    if os.path.exists(secret_key):
+        if os.access(secret_key, os.R_OK) and not owned_by_me(secret_key):
+            problems.append(f"this account can read {secret_key}, which belongs to another "
+                            f"account: the session key must stay private to the app "
+                            f"(setfacl -b {secret_key}, or restart the app)")
+        else:
+            fine.append("secret key private" if not os.access(secret_key, os.R_OK)
+                        else "secret key owned by this account")
+    return problems, fine
+
+
+def owned_by_me(path):
+    return os.stat(path).st_uid == os.geteuid()
 
 
 def remove_stale_partials(dest):
@@ -140,7 +281,7 @@ def prune(dest, keep):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Back up the Nomad Life database.")
-    parser.add_argument("--dest", required=True, help="folder that holds the backups")
+    parser.add_argument("--dest", help="folder that holds the backups")
     parser.add_argument("--keep", type=int, default=8, help="how many backups to keep (default 8)")
     parser.add_argument("--config", default=os.path.join(ROOT, "config.env"),
                         help="the app's config.env (default: the one next to app.py)")
@@ -149,9 +290,14 @@ def main(argv=None):
     parser.add_argument("--with-secret-key", action="store_true",
                         help="also put data/.secret_key in the archive (not with the users table "
                              "to an off-site copy: together they allow forged sessions)")
+    parser.add_argument("--check", action="store_true",
+                        help="write nothing: report whether this account can read the database "
+                             "and every receipt, and cannot read the secret key")
     args = parser.parse_args(argv)
     if args.keep < 1:
         parser.error("--keep must be at least 1")
+    if not args.dest and not args.check:
+        parser.error("--dest is required")
 
     os.umask(0o077)
     config = dotenv_values(args.config) if os.path.exists(args.config) else {}
@@ -160,6 +306,19 @@ def main(argv=None):
     secret_key = os.path.join(os.path.dirname(db_path), ".secret_key")
     if not os.path.isfile(db_path):
         print(f"backup: no database at {db_path}", file=sys.stderr)
+        return 1
+    if args.check:
+        problems, fine = check_access(db_path, upload_dir, secret_key)
+        for line in fine:
+            print(f"check: ok: {line}")
+        for line in problems:
+            print(f"check: PROBLEM: {line}", file=sys.stderr)
+        return 1 if problems else 0
+    if args.with_secret_key and os.path.isfile(secret_key) \
+            and not os.access(secret_key, os.R_OK):
+        print(f"backup: cannot read {secret_key}: it is private to the app's account, as it "
+              f"should be. Copy it once to your password manager instead, for example:\n"
+              f"  sudo cat {secret_key}", file=sys.stderr)
         return 1
 
     dest = os.path.abspath(os.path.expanduser(args.dest))
@@ -180,6 +339,7 @@ def main(argv=None):
         with tempfile.TemporaryDirectory() as tmp:
             db_copy = os.path.join(tmp, "nomad.db")
             copy_database(db_path, db_copy)
+            verify_copy(db_copy)
             with tarfile.open(partial, "w:gz") as tar:
                 tar.add(db_copy, arcname="nomad.db")
                 if args.with_secret_key and os.path.isfile(secret_key):
@@ -189,6 +349,9 @@ def main(argv=None):
                     receipts = add_receipts(tar, upload_dir) if os.path.isdir(upload_dir) else 0
         os.chmod(partial, 0o600)
         os.replace(partial, os.path.join(dest, name))
+    except BackupError as exc:
+        print(f"backup: {exc}. No archive was written.", file=sys.stderr)
+        return 1
     finally:
         if os.path.exists(partial):
             os.remove(partial)

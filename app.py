@@ -8,6 +8,7 @@ import hmac
 import io
 import ipaddress
 import json
+import logging
 import math
 import mimetypes
 import os
@@ -49,13 +50,14 @@ from werkzeug.routing import IntegerConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
+import fileperms
 import package
 from countries import COUNTRIES, COUNTRY_CODES, COUNTRY_DATA, flag_emoji
 from countries_geo import COUNTRY_POINTS
 import mailer
 from mailer import LOGO_CID, send_email
 
-APP_VERSION = "2.1.8"
+APP_VERSION = "2.1.9"
 # "Contact Us" in the footer of every page, the landing page included (static/404.html, a
 # standalone file, repeats the address).
 CONTACT_EMAIL = "info@nomadlife.pro"
@@ -506,6 +508,7 @@ def load_or_create_secret(path):
         with open(path) as fh:
             key = fh.read().strip()
         if key:
+            keep_secret(path)
             return key
     except FileNotFoundError:
         pass
@@ -516,7 +519,7 @@ def load_or_create_secret(path):
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(secrets.token_hex(32))
-        os.chmod(tmp, 0o600)
+        fileperms.private_file(tmp)  # never the ACL the folder gives the backup account
         try:
             os.link(tmp, path)
         except FileExistsError:
@@ -530,6 +533,16 @@ def load_or_create_secret(path):
             os.remove(tmp)
     with open(path) as fh:
         return fh.read().strip()
+
+
+def keep_secret(path):
+    """The key signs every session: readable by the app's account only, also when an ACL
+    meant for the backup account reached it (a recursive setfacl on the data folder)."""
+    try:
+        fileperms.private_file(path)
+    except OSError as exc:
+        logging.getLogger("nomadlife").warning(
+            "Cannot make %s private to this account: %s", path, exc)
 
 
 MB = 1024 * 1024
@@ -2843,7 +2856,7 @@ def save_upload(file, kind, year_id, movement_id=None, required=True):
         name = display_name(stem(name) + ".jpg")
 
     user_dir = os.path.join(current_app.config["UPLOAD_DIR"], str(current_user.id))
-    os.makedirs(user_dir, mode=0o700, exist_ok=True)
+    fileperms.make_dir(user_dir)  # 700, or readable by the folder's backup account
     stored = f"{uuid.uuid4().hex}.zip"
     path = os.path.join(user_dir, stored)
     try:
@@ -2982,6 +2995,13 @@ def write_receipt_zip(path, member, data):
     makes the file smaller, else the file is stored."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
     os.close(fd)
+    # mkstemp makes it 600, which would hide it from the backup account named in the folder's
+    # ACL; os.replace keeps these permissions, so the receipt in place has them too.
+    try:
+        fileperms.share_file(tmp)
+    except OSError:
+        os.remove(tmp)
+        raise
     info = zipfile.ZipInfo(member, date_time=time.localtime()[:6])
     info.external_attr = 0o600 << 16
     try:

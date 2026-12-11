@@ -2,6 +2,21 @@
 
 What changed in each version, in short. Upgrade steps are in `setup_vps.md`, section 14. Entries up to 2.1.8 were shortened on 2026-11-30; their full text is in git: `git show 8459a26:CHANGELOG.md`.
 
+## [2.1.9] - 2026-12-11
+
+### Added
+
+- The app can run under its own server account while backups run under another: new receipts, folders and the database stay readable to the backup account through a read only ACL, never to a group, and the session key stays private (setup_vps.md, "A dedicated service account").
+- `scripts/backup.py --check` says whether the backup account can read the database and every receipt, and cannot read the session key.
+
+### Changed
+
+- Every backup checks the database copy before archiving it; a damaged copy writes no archive and removes no older one.
+
+### Fixed
+
+- Backups made by another account than the app's: no longer broken after each restart, for new receipts or after a rename, and they now work while the app is stopped. An unreadable receipt or session key gives a clear error instead of a crash.
+
 ## [2.1.8] - 2026-11-30
 
 ### Added

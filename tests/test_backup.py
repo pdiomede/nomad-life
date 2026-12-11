@@ -3,12 +3,14 @@ import contextlib
 import importlib.util
 import io
 import os
+import shutil
 import sqlite3
 import stat
 import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import app as appmod
 
@@ -18,9 +20,12 @@ backup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(backup)
 
 
-class BackupTests(unittest.TestCase):
+class BackupCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        # A cleanup, not tearDown: cleanups added by a test (giving back permissions it took
+        # away) run first, so everything can be removed.
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.data = os.path.join(self.tmp, "data")
         self.uploads = os.path.join(self.tmp, "uploads")
         self.dest = os.path.join(self.tmp, "backup")
@@ -41,9 +46,6 @@ class BackupTests(unittest.TestCase):
         with open(self.config, "w") as fh:
             fh.write(f"DATABASE_PATH={self.db}\nUPLOAD_DIR={self.uploads}\n")
 
-    def tearDown(self):
-        import shutil
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_backup(self, *extra):
         out = io.StringIO()
@@ -54,6 +56,8 @@ class BackupTests(unittest.TestCase):
     def archives(self):
         return sorted(n for n in os.listdir(self.dest) if backup.ARCHIVE.match(n))
 
+
+class BackupTests(BackupCase):
     def test_archive_holds_the_database_only(self):
         # Since 1.2.15: every nightly archive held every receipt, so --keep 14 stored them
         # 14 times on the server's own disk. The off-site copy takes UPLOAD_DIR directly.
@@ -146,8 +150,8 @@ class BackupTests(unittest.TestCase):
     def test_receipt_removed_while_running_is_skipped(self):
         real_walk = os.walk
 
-        def walk_with_a_vanished_file(top):
-            for folder, dirs, files in real_walk(top):
+        def walk_with_a_vanished_file(top, **kwargs):
+            for folder, dirs, files in real_walk(top, **kwargs):
                 yield folder, dirs, files + (["gone.zip"] if folder.endswith("1") else [])
 
         backup.os.walk = walk_with_a_vanished_file
@@ -163,3 +167,184 @@ class BackupTests(unittest.TestCase):
     def test_relative_paths_start_at_the_app_folder(self):
         self.assertEqual(backup.resolve("data/nomad.db"),
                          os.path.join(appmod.BASE_DIR, "data", "nomad.db"))
+
+
+def restore(*paths, mode=0o700):
+    for path in paths:
+        os.chmod(path, mode)
+
+
+class ServiceAccountBackupTests(BackupCase):
+    """2.1.9: the app runs as its own account and the backup account (paolo) only reads, through
+    an ACL. Simulated with a folder this account cannot write and read only files."""
+
+    def read_only(self):
+        """The data folder as the backup account sees it: read, never write."""
+        for name in os.listdir(self.data):
+            os.chmod(os.path.join(self.data, name), 0o400)
+        os.chmod(self.data, 0o500)
+        self.addCleanup(restore, self.data)
+
+    def archived_emails(self):
+        with tarfile.open(os.path.join(self.dest, self.archives()[0])) as tar:
+            data = tar.extractfile("nomad.db").read()
+        restored = os.path.join(self.tmp, "restored.db")
+        with open(restored, "wb") as fh:
+            fh.write(data)
+        with contextlib.closing(sqlite3.connect(restored)) as conn:
+            return [r[0] for r in conn.execute("SELECT email FROM users ORDER BY rowid")]
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
+    def test_live_write_ahead_log_read_without_write_access(self):
+        # The app is running: its latest rows are only in nomad.db-wal, which the backup
+        # account reads through a read only nomad.db-shm.
+        app_conn = sqlite3.connect(self.db)
+        self.addCleanup(app_conn.close)
+        app_conn.execute("PRAGMA journal_mode = WAL")
+        app_conn.execute("PRAGMA wal_autocheckpoint = 0")
+        app_conn.executemany("INSERT INTO users VALUES (?)",
+                             [(f"u{i}@example.com",) for i in range(200)])
+        app_conn.commit()
+        self.assertGreater(os.path.getsize(self.db + "-wal"), 0)
+        self.read_only()
+        code, out = self.run_backup()
+        self.assertEqual(code, 0, out)
+        emails = self.archived_emails()
+        self.assertEqual(len(emails), 201)
+        self.assertEqual(emails[-1], "u199@example.com")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
+    def test_stopped_app_read_without_write_access(self):
+        # No nomad.db-wal or -shm (a stopped app on Linux), and the backup account cannot
+        # create the -shm a read only connection needs: read the database as immutable.
+        with contextlib.closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("INSERT INTO users VALUES ('bob@example.com')")
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for journal in (self.db + "-wal", self.db + "-shm"):
+            if os.path.exists(journal):
+                os.remove(journal)
+        self.read_only()
+        code, out = self.run_backup()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.archived_emails(), ["ada@example.com", "bob@example.com"])
+        self.assertEqual(sorted(os.listdir(self.data)), [".secret_key", "nomad.db"])
+
+    def test_damaged_copy_writes_no_archive_and_keeps_the_old_ones(self):
+        os.makedirs(self.dest)
+        old = [f"nomadlife-2026-01-0{d}_030000.tar.gz" for d in range(1, 4)]
+        for name in old:
+            open(os.path.join(self.dest, name), "w").close()
+        real_copy = backup.copy_database
+
+        def damaged_copy(src, dst):
+            real_copy(src, dst)
+            with open(dst, "r+b") as fh:  # the users table's page
+                fh.seek(4096 + 8)
+                fh.write(b"\xff" * 200)
+
+        with mock.patch.object(backup, "copy_database", damaged_copy):
+            code, out = self.run_backup("--keep", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("No archive was written", out)
+        self.assertEqual(self.archives(), old)  # nothing new, nothing pruned
+        self.assertEqual([n for n in os.listdir(self.dest) if n.endswith(".partial")], [])
+
+    def test_a_database_that_is_not_nomad_life_is_refused(self):
+        with contextlib.closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("DROP TABLE users")
+            conn.execute("CREATE TABLE other (x)")
+            conn.commit()
+        code, out = self.run_backup()
+        self.assertEqual(code, 1)
+        self.assertIn("no users table", out)
+        self.assertEqual(self.archives(), [])
+
+    def test_a_busy_database_is_tried_again(self):
+        calls = []
+        real_open = backup.open_database
+
+        def busy_once(src):
+            calls.append(src)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return real_open(src)
+
+        with mock.patch.object(backup, "open_database", busy_once), \
+                mock.patch.object(backup, "COPY_PAUSE_SECONDS", 0):
+            code, out = self.run_backup()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(calls), 2)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_unreadable_receipt_fails_a_complete_archive(self):
+        secret = os.path.join(self.uploads, "1", "a.zip")
+        os.makedirs(os.path.join(self.uploads, "2"))
+        hidden = os.path.join(self.uploads, "2")
+        os.chmod(secret, 0o000)
+        os.chmod(hidden, 0o000)
+        self.addCleanup(restore, secret, hidden)
+        code, out = self.run_backup("--with-receipts")
+        self.assertEqual(code, 1)
+        self.assertIn(secret, out)
+        self.assertIn(hidden, out)
+        self.assertIn("No archive was written", out)
+        self.assertEqual(self.archives(), [])
+        self.assertEqual([n for n in os.listdir(self.dest) if n.endswith(".partial")], [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_unreadable_secret_key_says_how_to_copy_it(self):
+        key = os.path.join(self.data, ".secret_key")
+        os.chmod(key, 0o000)
+        self.addCleanup(restore, key, mode=0o600)
+        code, out = self.run_backup("--with-secret-key")
+        self.assertEqual(code, 1)
+        self.assertIn("private to the app's account", out)
+        self.assertIn(f"sudo cat {key}", out)
+
+    def check(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = backup.main(["--check", "--config", self.config])
+        return code, out.getvalue()
+
+    def test_check_reports_everything_readable(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("database readable", out)
+        self.assertIn("1 receipt file(s) in 2 folder(s) readable", out)
+        self.assertIn("secret key owned by this account", out)
+        self.assertFalse(os.path.exists(self.dest))  # writes nothing
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_check_names_what_it_cannot_read(self):
+        receipt = os.path.join(self.uploads, "1", "a.zip")
+        os.chmod(receipt, 0o000)
+        self.addCleanup(restore, receipt, mode=0o600)
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn(f"PROBLEM: this account cannot read 1 file(s)", out)
+        self.assertIn(receipt, out)
+
+    def test_check_flags_a_readable_secret_key_of_another_account(self):
+        # The backup account must never read the key that signs every session.
+        with mock.patch.object(backup, "owned_by_me", return_value=False):
+            code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("can read", out)
+        self.assertIn("setfacl -b", out)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_check_accepts_a_private_secret_key_of_another_account(self):
+        key = os.path.join(self.data, ".secret_key")
+        os.chmod(key, 0o000)
+        self.addCleanup(restore, key, mode=0o600)
+        with mock.patch.object(backup, "owned_by_me", return_value=False):
+            code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("secret key private", out)
+
+    def test_dest_is_needed_without_check(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            backup.main(["--config", self.config])

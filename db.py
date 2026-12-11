@@ -9,6 +9,8 @@ from contextlib import contextmanager
 
 from flask import current_app, g
 
+import fileperms
+
 IntegrityError = sqlite3.IntegrityError
 
 SCHEMA = """
@@ -407,22 +409,41 @@ def close_db(_exc=None):
         db.close()
 
 
+class NotTheServiceAccount(RuntimeError):
+    """The database exists but this account cannot write it: a command run as the backup
+    account instead of the account the app runs as."""
+
+
 def init_db(path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if os.path.exists(path) and not os.access(path, os.W_OK):
+        raise NotTheServiceAccount(
+            f"{path} is not writable by this account. Run the app and its commands as the "
+            f"account that owns the database, for example: sudo -u nomadlife .venv/bin/flask "
+            f"--app app ...")
     conn = sqlite3.connect(path)
     try:
-        # Password hashes and emails: readable by the account running the app only. SQLite
-        # gives its journal files (nomad.db-wal and -shm) the same permissions.
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        # Password hashes and emails: readable by the account running the app only, and by
+        # the backup account when the folder's ACL names it (fileperms). Set before WAL is
+        # turned on: SQLite gives its journal files (nomad.db-wal and -shm) the database's
+        # permissions, so with a 600 database they would hide from the backup account too.
+        _settle(path)
         use_wal(conn)
         conn.executescript(SCHEMA)
         conn.commit()
         migrate(conn)
+        for journal in (path + "-wal", path + "-shm"):  # made by an older version
+            if os.path.exists(journal):
+                _settle(journal)
     finally:
         conn.close()
+
+
+def _settle(path):
+    try:
+        fileperms.share_file(path)
+    except OSError as exc:
+        logging.getLogger(__name__).warning("Cannot set the permissions of %s: %s", path, exc)
 
 
 def use_wal(conn):

@@ -131,6 +131,55 @@ curl -I http://127.0.0.1:5050/       # HTTP/1.1 200 OK
 - `UMask=0077` keeps the database and receipts readable by `paolo` only (like `umask 077` in `runWebApp.sh`).
 - Workers: about 2 x CPU cores + 1. Resizing a big photo can briefly use up to about 200 MB, and each worker resizes one photo at a time, so 3 workers need up to about 600 MB on top of the app itself: take 2 GB of RAM, or use `--workers 2` on a 1 GB server.
 
+### A dedicated service account (recommended, since 2.1.9)
+
+The unit above runs the app as `paolo`, so a flaw in the app could reach everything `paolo` can (SSH keys, the restic password, other apps). Better: the app runs as its own account, `nomadlife`, which owns `data/` and `uploads/`; `paolo` keeps deploying and backing up, and reads the database and the receipts through an ACL, never writes them. Nothing is shared with `www-data` (nginx never reads these folders), and the secret key stays readable by `nomadlife` only: the app removes any ACL from `data/.secret_key` at every start.
+
+The app keeps the ACL working by itself: new receipts, receipt folders, the database and its `-wal`/`-shm` get a read only ACL mask (`ls -l` shows `rw-r-----+` and `rwxr-x---+`; the `+` means the group bits are the mask, and the group itself gets nothing), but only when the folder's ACL names a user and grants no group anything. Without an ACL everything stays 600 and 700, as before: the single account setup above keeps working unchanged.
+
+Once, on an existing server (the app stops for a minute):
+
+```bash
+sudo apt install -y acl
+sudo adduser --system --group --no-create-home --home /nonexistent nomadlife
+sudo systemctl stop nomad-life
+cd /var/www/nomad-life
+sudo chown -R nomadlife:nomadlife data uploads
+sudo chmod 700 data uploads
+# paolo reads what is there now, and every file and folder made from now on
+sudo setfacl -R -m u:paolo:rX data uploads
+sudo find data uploads -type d -exec setfacl -d -m u::rwX,g::---,o::---,u:paolo:rX {} +
+sudo setfacl -b data/.secret_key
+# config.env stays paolo's, who edits it; the app only reads it
+sudo chown paolo:paolo config.env && chmod 600 config.env
+sudo setfacl -m u:nomadlife:r config.env
+# the masks of the files made before 2.1.9
+sudo -u nomadlife .venv/bin/python fileperms.py data uploads
+```
+
+In `/etc/systemd/system/nomad-life.service`, change `User=paolo` and `Group=www-data` to:
+
+```ini
+User=nomadlife
+Group=nomadlife
+Environment=PYTHONDONTWRITEBYTECODE=1
+```
+
+Everything else stays (`UMask=0077`, `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths`). `PYTHONDONTWRITEBYTECODE` stops Python trying to write `__pycache__` into the code, which belongs to `paolo`. Then:
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl start nomad-life
+.venv/bin/python scripts/backup.py --check     # as paolo: every line "ok", exit 0
+getfacl -p data/nomad.db                       # user:paolo:r-- with no "#effective:---"
+```
+
+From then on:
+
+- Run the app's commands as its account: `sudo -u nomadlife .venv/bin/flask --app app ...` and `sudo -u nomadlife ./checkFakeUsers.sh` (from `/var/www/nomad-life`). Run as `paolo`, they stop at once with a message saying so, since `paolo` cannot write the database.
+- The nightly `scripts/backup.py` and restic keep running as `paolo` (section 11). `backup.py --with-secret-key` cannot read the key any more, by design: copy it once with `sudo cat /var/www/nomad-life/data/.secret_key` into your password manager.
+- Never `chmod` files in `data/` or `uploads/` by hand: on a file with an ACL, `chmod 600` sets the mask to nothing and hides it from `paolo`. Use `sudo -u nomadlife .venv/bin/python fileperms.py data uploads`, which puts the permissions right and keeps the ACL. `git pull` never touches these folders.
+- `journalctl -u nomad-life` needs `sudo` (or membership of the `adm` group), since the app no longer runs as you.
+
 ## 7. nginx
 
 Create `/etc/nginx/sites-available/nomad-life`:
@@ -400,7 +449,7 @@ chronyc tracking     # "System time" should be a few milliseconds off at most
 
 The database and the receipts are everything. Back them up every night, keep copies off the server, encrypted, and try a restore once.
 
-The database needs a proper copy; the receipts do not. `scripts/backup.py` writes one small archive per run with the database (not the secret key since 2.1.3: add `--with-secret-key` for a one-off copy that holds it), and keeps the newest `--keep` archives. It reads the paths from `config.env`, is safe while the app runs (SQLite's online backup) and needs nothing beyond the app's own `.venv`. Run it as `paolo`, who owns the data:
+The database needs a proper copy; the receipts do not. `scripts/backup.py` writes one small archive per run with the database (not the secret key since 2.1.3: add `--with-secret-key` for a one-off copy that holds it), and keeps the newest `--keep` archives. It reads the paths from `config.env`, is safe while the app runs (SQLite's online backup) and needs nothing beyond the app's own `.venv`. Each copy is checked (`PRAGMA integrity_check`) before it goes in the archive: a damaged copy writes nothing, removes no older archive and exits 1. Run it as `paolo`, who owns the data or, with the dedicated service account (section 6), reads it through the ACL; `--check` writes nothing and says whether `paolo` can read the database and every receipt, and cannot read the secret key:
 
 ```bash
 sudo install -d -o paolo -g paolo -m 700 /var/backups/nomad-life
@@ -411,7 +460,7 @@ echo "30 3 * * * paolo /var/www/nomad-life/.venv/bin/python /var/www/nomad-life/
 
 Each run prints the archive it wrote, for example `/var/backups/nomad-life/nomadlife-2026-09-27_033000.tar.gz`, readable by `paolo` only (mode 600).
 
-Then copy **both** `/var/backups/nomad-life` and the receipts folder `/var/www/nomad-life/uploads` elsewhere every night, encrypted: for example with `restic` or `borg` to another server or to object storage, run as root or `paolo` (the only accounts that can read them). A receipt never changes once saved (the app writes a temporary file and renames it), so the tool can read the folder while the app runs and stores each receipt once; skip `*.tmp`, which are uploads still being written. With restic, for example:
+Then copy **both** `/var/backups/nomad-life` and the receipts folder `/var/www/nomad-life/uploads` elsewhere every night, encrypted: for example with `restic` or `borg` to another server or to object storage, run as root or `paolo` (the only accounts that can read them; with the dedicated service account, `paolo` through the ACL). A receipt never changes once saved (the app writes a temporary file and renames it), so the tool can read the folder while the app runs and stores each receipt once; skip `*.tmp`, which are uploads still being written. With restic, for example:
 
 ```bash
 restic backup --exclude '*.tmp' /var/backups/nomad-life /var/www/nomad-life/uploads
@@ -458,12 +507,22 @@ Restore when the database is damaged, data was lost or changed by mistake, or on
    chmod 600 /var/www/nomad-life/data/nomad.db /var/www/nomad-life/data/.secret_key 2>/dev/null
    ```
 
+   With the dedicated service account (section 6), `paolo` cannot write `data/`: unpack with `sudo`, give the files back to the app's account and let it set the permissions (never `chmod 600`, which would hide the database from `paolo`'s backups):
+
+   ```bash
+   sudo tar -xzf /home/paolo/backup/nomadlife/nomadlife-YYYY-MM-DD_HHMMSS.tar.gz -C /var/www/nomad-life/data
+   sudo chown nomadlife:nomadlife /var/www/nomad-life/data/nomad.db /var/www/nomad-life/data/.secret_key 2>/dev/null
+   cd /var/www/nomad-life && sudo -u nomadlife .venv/bin/python fileperms.py data uploads
+   ```
+
 6. Only if receipts were lost too (a new server, a deleted folder): get `uploads/` back from the off-site copy, owned by `paolo`, mode 700:
 
    ```bash
    restic restore latest --target / --include /var/www/nomad-life/uploads
    chmod 700 /var/www/nomad-life/uploads
    ```
+
+   With the dedicated service account, restore as root (`sudo restic ...`), then `sudo chown -R nomadlife:nomadlife /var/www/nomad-life/uploads` and the `fileperms.py` line of step 5.
 
 7. Check the restored database (it should print `ok`), then start the app:
 
@@ -562,6 +621,7 @@ The database is upgraded by the app on start (new columns are added automaticall
 - **2.0.1**: nothing to install.
 - **2.1.0** adds the `delegates` table on start; nothing to install.
 - **2.1.1** adds the `movements.city_from_event` column on start; nothing to install. Deleting a movement's event asks Google for `calendar.events`: add that scope to the OAuth consent screen (google_calendar.md).
+- **2.1.9**: nothing to install for a server that runs the app as `paolo`. To move it to its own account, with `paolo` backing up through an ACL, follow "A dedicated service account" in section 6. After each upgrade there, run `.venv/bin/python scripts/backup.py --check` as `paolo` once the app is back.
 - **2.1.8** adds the `users.national_country`, `years.national_goal` and `calendar_links.gone` columns on start; nothing to install. `country-totals.csv` of the accountant package has a new last column, `is_national`.
 - **2.1.6**: nothing to install.
 - **2.1.5** creates the `public_calendars` table on start; nothing to install.
@@ -623,4 +683,5 @@ The database is upgraded by the app on start (new columns are added automaticall
 - [ ] Uploading a receipt works, and downloading it gives a ZIP
 - [ ] `ufw status` shows only SSH and Nginx Full
 - [ ] The nightly backup runs and a copy leaves the server; a restore was tried once
+- [ ] With the dedicated service account: `scripts/backup.py --check` as `paolo` says ok, and `systemctl show nomad-life -p User -p Group` names `nomadlife` for both
 - [ ] Unattended upgrades are on

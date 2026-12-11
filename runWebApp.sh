@@ -124,9 +124,11 @@ fi
 
 # 5. Start
 # The database, the secret key and receipts are private: other accounts on this machine must
-# not read them, also for files made by older versions.
+# not read them, also for files made by older versions. fileperms.py removes group and other
+# permissions like chmod -R go-rwx did, but keeps an ACL that lets a backup account read
+# (setup_vps.md), which a chmod would cancel.
 umask 077
 mkdir -p data uploads
-chmod -R go-rwx data uploads config.env 2>/dev/null || true
+"$VENV_PY" fileperms.py data uploads config.env || warn "Some files in data/ or uploads/ belong to another account (see above)."
 info "Starting Nomad Life on http://localhost:$PORT (press Ctrl+C to stop)"
 exec "$VENV_PY" app.py
