@@ -365,7 +365,10 @@ class BackupAccountTests(SnapshotCase):
                 fh.seek(4096 + 8)
                 fh.write(b"\xff" * 200)
             return subprocess.CompletedProcess([], 0, "", "")
-        self.failed(damaged, "integrity check")
+        # Depending on the SQLite version, the damage fails the integrity check or
+        # makes the copy unreadable: either way it is refused.
+        out = self.failed(damaged, "the copy of the database")
+        self.assertRegex(out, "failed its integrity check|cannot be read")
 
     def check(self, allowed=True):
         out = io.StringIO()
